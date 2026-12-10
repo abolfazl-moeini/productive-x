@@ -3,7 +3,8 @@
 // Opt-in: PXX_E2E_BROWSER=1 node tests/e2e/browser_smoke.mjs
 import { chromium } from "playwright-core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
+import { cpSync, mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,7 @@ mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
 const profileDir = join(tmp, "profile");
 const cfgDir = join(tmp, "cfg");
 let server = null;
+let fixtureServer = null;
 let context = null;
 let extId = null;
 
@@ -92,11 +94,38 @@ async function main() {
   server.stdout.on("data", (d) => serverLog.push(String(d)));
   server.stderr.on("data", (d) => serverLog.push(String(d)));
 
+  // Chip fixture: a loopback HTTPS site plus a TEST-ONLY copy of the
+  // extension whose manifest pre-grants scripting + this fixture origin.
+  // Headless Chromium cannot answer the chrome.permissions.request prompt,
+  // so the grant click is bypassed here; the shipped manifest is untouched
+  // (least privilege is enforced by the manifest DOM test), while the
+  // service-worker authorization, injection and daemon paths stay real.
+  const fixtureKey = join(tmp, "fixture-key.pem");
+  const fixtureCrt = join(tmp, "fixture-cert.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-keyout", fixtureKey,
+    "-out", fixtureCrt, "-days", "1", "-nodes", "-subj", "/CN=reader.example.org"],
+    { stdio: "ignore" });
+  const fixtureHtml = '<!doctype html><article data-id="chip-1">'
+    + '<h2><a href="https://example.org/news/7">Chip fixture headline</a></h2>'
+    + "<p>body text</p></article>";
+  fixtureServer = createServer(
+    { key: readFileSync(fixtureKey), cert: readFileSync(fixtureCrt) },
+    (req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(fixtureHtml); });
+  await new Promise((resolve) => fixtureServer.listen(0, "127.0.0.1", resolve));
+  const fixtureOrigin = `https://reader.example.org:${fixtureServer.address().port}`;
+  const extCopy = join(tmp, "ext-copy");
+  cpSync(EXT, extCopy, { recursive: true });
+  const extManifest = JSON.parse(readFileSync(join(extCopy, "manifest.json"), "utf8"));
+  extManifest.permissions = [...extManifest.permissions, "scripting"];
+  extManifest.host_permissions = [`${fixtureOrigin}/*`];
+  writeFileSync(join(extCopy, "manifest.json"), JSON.stringify(extManifest, null, 2));
+  const extDir = realpathSync(extCopy);
+
   // Unpacked extension IDs are derived from the absolute path (SHA-256,
   // nibbles mapped to a-p). Computing it pre-launch lets us register the
   // native host before the browser starts (host dirs are read at startup).
   const { createHash } = await import("node:crypto");
-  const digest = createHash("sha256").update(EXT).digest();
+  const digest = createHash("sha256").update(extDir).digest();
   extId = "";
   for (let i = 0; i < 16; i += 1) {
     extId += String.fromCharCode(97 + (digest[i] >> 4));
@@ -114,10 +143,13 @@ async function main() {
     headless: true,
     channel: "chromium",
     env,
+    ignoreHTTPSErrors: true,
     args: [
-      `--disable-extensions-except=${EXT}`,
-      `--load-extension=${EXT}`,
+      `--disable-extensions-except=${extDir}`,
+      `--load-extension=${extDir}`,
       "--no-first-run",
+      // The chip fixture resolves its placeholder HTTPS host to loopback.
+      "--host-resolver-rules=MAP reader.example.org 127.0.0.1",
     ],
   });
 
@@ -153,6 +185,59 @@ async function main() {
     throw new Error(`daemon never connected (${diagnostic}); ${serverLog.join("").slice(-1000)}`);
   }
 
+  // In-page chip: import a second-site profile through the popup, capture
+  // from the fixture tab so chips are injected, then click a chip and prove
+  // a fresh single-item proposal was decided (proposal_id rotates) with no
+  // dashboard handoff involved.
+  {
+    const granted = await worker.evaluate(async (pattern) => ({
+      scripting: await chrome.permissions.contains({ permissions: ["scripting"] }),
+      origin: await chrome.permissions.contains({ origins: [pattern] }),
+    }), `${fixtureOrigin}/*`);
+    if (!granted.scripting || !granted.origin) {
+      throw new Error(`chip scenario: fixture grant missing ${JSON.stringify(granted)}`);
+    }
+    const yaml = [
+      "schema_version: 1", "id: reader.custom", "revision: 1",
+      "adapter: dom.selectors", "enabled: true",
+      `origins: ["${fixtureOrigin}"]`, 'path_prefixes: ["/news/"]', "capture: manual",
+      "selectors:", '  item: "article[data-id]"',
+      "  item_key:", "    attribute: data-id",
+      "  text:", '    selector: "h2"', "    value: text",
+      "  link:", '    selector: "h2 a"', "    value: href",
+    ].join("\n");
+    await popup.fill("#profile-text", yaml);
+    await popup.click("#import-btn");
+    await popup.waitForFunction(
+      () => document.getElementById("message").textContent.includes("imported"),
+      null, { timeout: 15000 });
+    await popup.selectOption("#source-picker", "reader.custom");
+    const fixture = await context.newPage();
+    await fixture.goto(`${fixtureOrigin}/news/story`, { waitUntil: "load" });
+    await fixture.bringToFront();
+    // evaluate() click keeps the fixture tab active (a locator click would
+    // foreground the popup tab, which runCapture would then target).
+    await popup.evaluate(() => document.getElementById("capture-btn").click());
+    await popup.waitForFunction(
+      () => document.getElementById("message").textContent.startsWith("captured"),
+      null, { timeout: 15000 });
+    const before = await popup.evaluate(async () => {
+      const store = await chrome.storage.session.get("pxx_proposals");
+      return (store.pxx_proposals || [])[0]?.proposal_id || null;
+    });
+    if (!before) throw new Error("chip scenario: capture produced no proposal");
+    await fixture.waitForSelector(".pxx-chip-host", { timeout: 15000 });
+    await fixture.evaluate(() =>
+      document.querySelector(".pxx-chip-host").shadowRoot.querySelector("button").click());
+    await popup.waitForFunction(async (prev) => {
+      const store = await chrome.storage.session.get("pxx_proposals");
+      const current = (store.pxx_proposals || [])[0]?.proposal_id || null;
+      return Boolean(current && current !== prev);
+    }, before, { timeout: 15000 });
+    await fixture.close();
+    console.log("browser-smoke: chip scenario PASS (in-page chip decided a fresh proposal)");
+  }
+
   // Dashboard launch from the trusted popup must open a tab on the loopback
   // origin carrying a (single-use) handoff fragment, then bootstrap.
   const opening = context.waitForEvent("page", { timeout: 15000 }).catch(() => null);
@@ -184,6 +269,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (context) await context.close().catch(() => {});
+  if (fixtureServer) fixtureServer.close();
   if (server) server.kill("SIGINT");
   if (extId) {
     try { sh(pxxBin, ["uninstall-host", "--config-dir", cfgDir, "--browser", "chromium"]); } catch { /* best effort */ }

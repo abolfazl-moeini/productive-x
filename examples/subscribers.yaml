@@ -7,6 +7,8 @@ subscribers:
     events: [job.completed, job.failed]
     timeout_s: 5
     max_attempts: 3
+  # Post-v0.1 profile (phase 6): adapter not yet implemented; enabling it
+  # fails closed (deliveries dead-letter as config_error), never silently.
   outbound-webhook:
     enabled: false
     adapter: webhook

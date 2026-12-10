@@ -17,7 +17,7 @@ from .yamlstrict import load_yaml_strict
 KNOWN_ADAPTERS = {
     "pxx.sources": {"dom.selectors"},
     "pxx.decision_engines": {"rules-only"},
-    "pxx.runners": {"process"},
+    "pxx.runners": {"process", "asf"},
     "pxx.subscribers": {"markdown_export", "desktop_notify"},
 }
 

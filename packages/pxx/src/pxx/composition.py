@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .adapters.asf_runner import AsfRunner
 from .adapters.config import AppConfig, load_config
 from .adapters.desktop_notify import DesktopNotifySubscriber
 from .adapters.markdown_export import MarkdownExportSubscriber
@@ -45,10 +46,25 @@ def _db_path(os_platform: LocalOSPlatform) -> str:
 
 def _resolve_runner(config: AppConfig, os_platform, runner_id: str):
     profile = config.runners.runners.get(runner_id)
-    if profile is None or not profile.enabled or profile.adapter != "process":
+    if profile is None or not profile.enabled:
         return None
-    if profile.isolation != "none" or profile.network != "unrestricted":
+    if profile.adapter == "process":
+        if profile.isolation != "none" or profile.network != "unrestricted":
+            return None
+        supported = {"workspace": "shared", "network": "unrestricted"}
+    elif profile.adapter == "asf":
+        # ASF scratch isolation is only claimed when the profile demands a
+        # sandbox-capable setup; network egress stays unrestricted-explicit
+        # because the worker's egress cannot be verified from here.
+        if profile.isolation != "sandbox" or profile.network != "unrestricted":
+            return None
+        supported = {"workspace": "isolated", "network": "unrestricted"}
+    else:
         return None
+    return _resolve_runner_profile(config, os_platform, runner_id, profile, supported)
+
+
+def _resolve_runner_profile(config, os_platform, runner_id, profile, supported):
     tool = config.tools.tools.get(profile.executable_ref or "")
     if tool is None:
         return None
@@ -62,17 +78,23 @@ def _resolve_runner(config: AppConfig, os_platform, runner_id: str):
         artifact_digest = _artifact_digest(exe.value, profile.argv, argv)
     except OSError:
         return None
-    workspace_base = Path(os_platform.directories().data_dir) / "workspaces"
+    data_dir = Path(os_platform.directories().data_dir)
+    workspace_base = data_dir / "workspaces"
     workspace_base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    workspace = workspace_base / runner_id
-    return {
+    resolved = {
         "enabled": True, "adapter": profile.adapter, "revision": profile.revision,
-        "executable": exe.value, "argv": argv, "workspace": str(workspace),
+        "executable": exe.value, "argv": argv,
+        "workspace": str(workspace_base / runner_id),
         "stdin": profile.stdin, "timeout_s": profile.timeout_s,
-        "supported_capabilities": {"workspace": "shared", "network": "unrestricted"},
+        "supported_capabilities": supported,
         "artifact_digest": artifact_digest,
         "secret_refs": [f"env:{name}" for name in profile.env_refs],
     }
+    if profile.adapter == "asf":
+        state_dir = data_dir / "asf" / runner_id
+        state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        resolved["asf_state_dir"] = str(state_dir)
+    return resolved
 
 
 def _artifact_digest(executable, slots, argv):
@@ -134,6 +156,13 @@ def _snapshot_subs(config, os_platform, store) -> Result[bool]:
     return store.snapshot_subscribers(enabled)
 
 
+def _make_runner(plan, profile):
+    if profile.get("adapter") == "asf":
+        return AsfRunner({"executable": plan.executable,
+                          "state_dir": profile.get("asf_state_dir", "")})
+    return ProcessRunner()
+
+
 def _make_service(config, os_platform, store, registry, clock):
     playbooks = dict(registry.snapshot.playbooks)
 
@@ -149,7 +178,7 @@ def _make_service(config, os_platform, store, registry, clock):
         store=store, read_store=store, outbox_store=store,
         decision_engine=RulesOnlyEngine(playbooks), playbooks=playbooks,
         runner_resolver=lambda rid: _resolve_runner(config, os_platform, rid),
-        runner_factory=lambda plan, profile: ProcessRunner(),
+        runner_factory=_make_runner,
         subscriber_resolver=_subscriber_resolver(config, os_platform),
         clock=clock, source_revision_of=source_revision_of)
 

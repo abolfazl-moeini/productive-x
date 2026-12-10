@@ -52,6 +52,11 @@ dir (override with `--config-dir`). Nothing sample is enabled automatically.
    (exact origin pattern, only for the configured site), then
    **Capture this page**. Captures go to the daemon as proposals; use
    **Create job** in the popup to submit, then approve in the dashboard or CLI.
+   After a capture, an inert **Send to Productive-X** chip is left on each
+   captured item in the page; clicking one sends just that item back for a
+   fresh proposal (the service worker re-authorizes origin, path scope and
+   profile revision, and the daemon re-validates the item). Chips never open
+   the dashboard or submit work by themselves.
 
 The optional built-in X sensor (`x.builtin`, disabled by default in
 `config.yaml` under `sources.x`) derives stable IDs from permalinks and
@@ -113,9 +118,18 @@ All files live in the user config dir and are strict-schema validated
 
 - `config.yaml` — browser family/extension ID, sources, `rules-only`
   engine, `gpu: 1`, foreground service, dashboard toggle/port, principal.
-- `runners.yaml` — declarative process-runner profiles (disabled by
-  default). Executables/workspaces resolve through named tool refs in
-  `tools.yaml`; `{tool:<name>}` argv tokens bind one validated path.
+- `runners.yaml` — declarative runner profiles (disabled by default):
+  the `process` adapter plus the phase-6 `asf` profile (`local.asf`,
+  adapter `asf`, argv `build --detach`). The ASF profile enqueues into a
+  dedicated ASF state dir (`<data-dir>/asf/local.asf/`: own `HOME`,
+  `ASF_CONFIG`, `ASF_WORKSPACES_DIR`) with a fresh per-job scratch git
+  workspace (no remotes, no SSH agent inherited) and polls `asf status`;
+  enqueue is not completion — run a dedicated `asf daemon` against that
+  same state dir (`ASF_CONFIG=<data-dir>/asf/local.asf/config.yaml
+  ASF_WORKSPACES_DIR=<data-dir>/asf/local.asf/workspaces asf daemon`).
+  It is a scratch workspace, not an OS sandbox (`sandbox: false` in its
+  capability report). Executables/workspaces resolve through named tool
+  refs in `tools.yaml`; `{tool:<name>}` argv tokens bind one validated path.
 - `subscribers.yaml` — `markdown_export` and `desktop_notify` (both
   disabled by default). Webhook/Telegram/shell subscribers are post-v0.1.
 - `playbooks/*.yaml`, `sources/*.yaml` — user-imported, enabled explicitly.

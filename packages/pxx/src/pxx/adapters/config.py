@@ -30,7 +30,12 @@ DEFAULT_RUNNERS = {"schema_version": 1, "runners": {"local.python": {
     "enabled": False, "adapter": "process", "revision": 1,
     "executable_ref": "user-tools.python", "argv": ["-I", "{tool:user-tools.save-note}"],
     "workspace_ref": "user-tools.save-note", "stdin": "json", "timeout_s": 20,
-    "concurrency_group": "local", "isolation": "sandbox", "network": "none"}}}
+    "concurrency_group": "local", "isolation": "sandbox", "network": "none"},
+    "local.asf": {
+    "enabled": False, "adapter": "asf", "revision": 1,
+    "executable_ref": "user-tools.asf", "argv": ["build", "--detach"],
+    "stdin": "json", "timeout_s": 3600,
+    "concurrency_group": "local", "isolation": "sandbox", "network": "unrestricted"}}}
 DEFAULT_SUBSCRIBERS = {"schema_version": 1, "subscribers": {
     "local-md": {"enabled": False, "adapter": "markdown_export", "revision": "1",
                  "events": ["job.completed", "job.failed"], "timeout_s": 5,
@@ -40,6 +45,7 @@ DEFAULT_SUBSCRIBERS = {"schema_version": 1, "subscribers": {
                      "max_attempts": 3}}}
 DEFAULT_TOOLS = {"schema_version": 1, "tools": {
     "user-tools.python": {"executable": "python3"},
+    "user-tools.asf": {"executable": "asf"},
     "user-tools.save-note": {"executable": "python3", "script": "tools/save_note.py"}}}
 
 

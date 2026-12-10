@@ -57,3 +57,42 @@ export function profileMatchesUrl(profile, rawUrl) {
 export function hostPatternForOrigin(origin) {
   return `${origin}/*`;
 }
+
+function validChipItem(item) {
+  if (!item || typeof item !== "object") return false;
+  if (typeof item.source_id !== "string" || item.source_id.length > 64) return false;
+  if (typeof item.item_id !== "string" || !item.item_id || item.item_id.length > 128) return false;
+  if (!Number.isInteger(item.revision) || item.revision < 1) return false;
+  if (!Number.isInteger(item.source_revision) || item.source_revision < 1) return false;
+  if (typeof item.text !== "string" || item.text.length > 20000) return false;
+  if (!Array.isArray(item.links) || item.links.length > 20) return false;
+  for (const link of item.links) {
+    try {
+      const u = new URL(link);
+      if (u.protocol !== "https:" || u.username || u.password) return false;
+    } catch { return false; }
+  }
+  if (item.relations !== undefined) {
+    if (!Array.isArray(item.relations) || item.relations.length > 20) return false;
+    for (const rel of item.relations) {
+      if (!rel || typeof rel.kind !== "string" || typeof rel.item_id !== "string") return false;
+    }
+  }
+  return true;
+}
+
+// Authorization for in-page chip clicks. A content/injected script may only
+// supply one bounded observation for the active profile revision on a page
+// inside that profile's scope; every other op (dashboard.open, job.submit,
+// ...) from a non-popup sender is rejected here by shape.
+export function chipCaptureProfile(message, sender, runtimeId, profiles) {
+  if (!message || message.type !== "pxx-chip-capture" || message.version !== 1) return null;
+  if (!sender || sender.id !== runtimeId || sender.frameId !== 0) return null;
+  if (!sender.tab || sender.tab.id == null) return null;
+  if (!validChipItem(message.item)) return null;
+  const item = message.item;
+  const url = sender.tab.url || "";
+  const found = (profiles || []).find((p) => p.id === item.source_id
+    && p.revision === item.source_revision && profileMatchesUrl(p, url));
+  return found || null;
+}

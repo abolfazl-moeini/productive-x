@@ -12,3 +12,18 @@ runners:
     concurrency_group: local
     isolation: sandbox
     network: none
+  # Phase 6 profile (disabled): delegates the job to a dedicated ASF daemon
+  # in an isolated scratch workspace. Requires the `asf` CLI (tools ref
+  # user-tools.asf) and a daemon started with the profile's ASF_CONFIG /
+  # ASF_WORKSPACES_DIR state dir; see README. No git remotes, no SSH agent.
+  local.asf:
+    enabled: false
+    adapter: asf
+    revision: 1
+    executable_ref: user-tools.asf
+    argv: ["build", "--detach"]
+    stdin: json
+    timeout_s: 3600
+    concurrency_group: local
+    isolation: sandbox
+    network: unrestricted

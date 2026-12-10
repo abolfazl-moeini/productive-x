@@ -30,6 +30,7 @@ pxx-native-host = "pxx.adapters.native_host:main"
 
 [project.entry-points."pxx.runners"]
 "process" = "pxx.adapters.process_runner:ProcessRunner"
+"asf" = "pxx.adapters.asf_runner:AsfRunner"
 
 [project.entry-points."pxx.subscribers"]
 "markdown_export" = "pxx.adapters.markdown_export:MarkdownExportSubscriber"

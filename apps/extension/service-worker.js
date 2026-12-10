@@ -1,8 +1,8 @@
 // MV3 service worker: native-messaging client, capture orchestration,
 // permission reconcile, dashboard handoff. Never executes page code beyond
 // packaged capture functions injected in the isolated world.
-import { captureDomInPage, captureXInPage } from "./capture.js";
-import { BUILTIN_X, hostPatternForOrigin, profileMatchesUrl } from "./profile.js";
+import { captureDomInPage, captureXInPage, injectChipsInPage } from "./capture.js";
+import { BUILTIN_X, chipCaptureProfile, hostPatternForOrigin, profileMatchesUrl } from "./profile.js";
 import { PendingRequests, buildRequest, verifyDashboardTarget } from "./wire.js";
 
 const HOST_NAME = "com.productive_x.host";
@@ -147,6 +147,13 @@ async function runCapture(sourceId) {
   });
   const payload = results && results[0] ? results[0].result : null;
   if (!payload || !Array.isArray(payload.items)) throw new Error("capture failed");
+  // Best effort: leave one chip per captured item so the user can later send
+  // a single item from the page itself. Clicks come back through the
+  // sender-authorized chip handler below; this never auto-submits anything.
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id, frameIds: [0] }, func: injectChipsInPage,
+    args: [isBuiltinX ? null : profile], world: "ISOLATED",
+  }).catch(() => {});
   return payload.items.map((item) => ({
     ...item, observed_at: new Date().toISOString(),
   }));
@@ -179,6 +186,30 @@ async function submitProposal(proposalId) {
   return resp.result;
 }
 
+async function handleChipCapture(msg, sender) {
+  const profiles = [...(await getProfiles()), BUILTIN_X];
+  const profile = chipCaptureProfile(msg, sender, chrome.runtime.id, profiles);
+  if (!profile) throw new Error("chip capture not authorized for this page");
+  let origin = null;
+  try { origin = new URL(sender.tab.url).origin; } catch { origin = null; }
+  if (!origin) throw new Error("chip capture has no supported origin");
+  const granted = await chrome.permissions.contains({
+    permissions: ["scripting"], origins: [hostPatternForOrigin(origin)],
+  });
+  if (!granted) throw new Error("source permission not granted");
+  // Forward only the validated, bounded fields; the daemon re-validates the
+  // SourceItem (URL guard, revisions, bounds) before deciding.
+  const raw = msg.item;
+  const item = {
+    source_id: raw.source_id, source_revision: raw.source_revision,
+    item_id: raw.item_id, revision: raw.revision, text: raw.text,
+    links: raw.links || [], relations: raw.relations || [], attributes: {},
+    observed_at: new Date().toISOString(),
+  };
+  const proposals = await decideAndStore([item], []);
+  return { proposals: proposals.length, source_id: profile.id };
+}
+
 async function openDashboard(jobId) {
   const resp = await request("dashboard.open", jobId ? { job_id: jobId } : {});
   if (resp.error) throw new Error(resp.error.safe_message || "dashboard unavailable");
@@ -193,8 +224,16 @@ async function openDashboard(jobId) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || sender.id !== chrome.runtime.id
-      || sender.url !== chrome.runtime.getURL("popup.html")) return false;
+  if (!msg || sender.id !== chrome.runtime.id) return false;
+  if (sender.url !== chrome.runtime.getURL("popup.html")) {
+    // Non-popup senders (in-page chips) may only supply one observation for
+    // the authorized handler; they can never mint a handoff or submit work.
+    if (msg.type !== "pxx-chip-capture" || !sender.tab) return false;
+    handleChipCapture(msg, sender)
+      .then((v) => sendResponse({ ok: true, value: v }))
+      .catch((e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
+    return true;
+  }
   const respond = (promise) => {
     promise.then((v) => sendResponse({ ok: true, value: v }))
       .catch((e) => sendResponse({ ok: false, error: String(e && e.message || e) }));

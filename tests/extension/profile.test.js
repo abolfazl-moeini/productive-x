@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { captureDomInPage } from "../../apps/extension/capture.js";
 import { parseProfile } from "../../apps/extension/profile-yaml.js";
-import { BUILTIN_X, profileMatchesUrl, validateProfile } from "../../apps/extension/profile.js";
+import { BUILTIN_X, chipCaptureProfile, profileMatchesUrl, validateProfile } from "../../apps/extension/profile.js";
 
 const PROFILE = {
   id: "reader.custom", revision: 3, adapter: "dom.selectors", enabled: true,
@@ -89,5 +89,38 @@ describe("F2-dom generic dom.selectors extraction", () => {
     expect(parsed.selectors.item_key.attribute).toBe("data-id");
     expect(parsed.origins).toEqual(["https://reader.example.org"]);
     expect(() => parseProfile("a: 1\na: 2\n")).toThrow(/duplicate/);
+  });
+});
+
+describe("F5-security chip capture sender authorization", () => {
+  const RUNTIME_ID = "abcdefghijklmnopabcdefghijklmnop";
+  const item = {
+    source_id: "reader.custom", source_revision: 3, item_id: "story-7",
+    revision: 1, text: "Headline", links: ["https://reader.example.org/news/7"],
+  };
+  const sender = (over = {}) => ({
+    id: RUNTIME_ID, frameId: 0,
+    tab: { id: 7, url: "https://reader.example.org/news/story" }, ...over,
+  });
+  const msg = (over = {}) => ({ type: "pxx-chip-capture", version: 1, item: { ...item, ...over } });
+
+  it("accepts a top-frame in-scope chip message for the active profile revision", () => {
+    expect(chipCaptureProfile(msg(), sender(), RUNTIME_ID, [PROFILE])).toBe(PROFILE);
+  });
+
+  it("rejects other message types, subframes, foreign senders and non-tab senders", () => {
+    expect(chipCaptureProfile({ type: "dashboard.open" }, sender(), RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg(), sender({ frameId: 2 }), RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg(), sender({ id: "other-extension" }), RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg(), { id: RUNTIME_ID, frameId: 0 }, RUNTIME_ID, [PROFILE])).toBeNull();
+  });
+
+  it("rejects out-of-scope pages, stale revisions and malformed items", () => {
+    const offPage = sender({ tab: { id: 7, url: "https://reader.example.org/blog/x" } });
+    expect(chipCaptureProfile(msg(), offPage, RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg({ source_revision: 2 }), sender(), RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg({ text: "x".repeat(20001) }), sender(), RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg({ links: ["http://insecure.example/x"] }), sender(), RUNTIME_ID, [PROFILE])).toBeNull();
+    expect(chipCaptureProfile(msg({ source_id: "x.builtin" }), sender(), RUNTIME_ID, [BUILTIN_X])).toBeNull();
   });
 });

@@ -178,6 +178,39 @@ def test_f4_contract_expired_claim_requires_review(tmp_path):
 
 
 @pytest.mark.contract
+def test_f8_contract_db_backup_restore_and_reopen(tmp_path):
+    """F8-contract: a closed DB can be copied (backup) and reopened (restore)
+    with jobs/events intact, and schema creation stays idempotent on reopen."""
+    import shutil
+    import uuid
+
+    from pxx.core.contracts import JobSubmit
+
+    db = tmp_path / "db.sqlite3"
+    store = SqliteStore(str(db))
+    proposal = _proposal(store)
+    plan = _plan(str(uuid.uuid4()), proposal)
+    request = JobSubmit(proposal_id=proposal.proposal_id,
+                        idempotency_key="backup-key-01", input={})
+    assert store.submit_job("local-user", request, plan.job_id, plan).is_ok
+    store.close()
+
+    backup = tmp_path / "backup.sqlite3"
+    shutil.copyfile(db, backup)
+
+    restored = SqliteStore(str(backup))
+    job = restored.get_job(plan.job_id, "local-user")
+    assert job is not None and job.job_id == plan.job_id
+    assert restored.list_events(after_sequence=0, limit=10)
+    restored.close()
+
+    # Reopening the original DB must not fail or duplicate schema/jobs.
+    reopened = SqliteStore(str(db))
+    assert reopened.get_job(plan.job_id, "local-user") is not None
+    reopened.close()
+
+
+@pytest.mark.contract
 def test_f4_contract_subscriber_snapshot_can_remove_and_reactivate_revision(tmp_path):
     store = SqliteStore(str(tmp_path / "db.sqlite3"))
     assert store.snapshot_subscribers([("md.sub", "1", {"events": ["job.completed"]})]).is_ok
