@@ -1,0 +1,156 @@
+{
+  "$defs": {
+    "BrowserConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "extension_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-p]{32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extension Id"
+        },
+        "family": {
+          "default": "chrome",
+          "enum": [
+            "chrome",
+            "chromium"
+          ],
+          "title": "Family",
+          "type": "string"
+        }
+      },
+      "title": "BrowserConfig",
+      "type": "object"
+    },
+    "ConcurrencyConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "gpu": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Gpu",
+          "type": "integer"
+        }
+      },
+      "title": "ConcurrencyConfig",
+      "type": "object"
+    },
+    "DashboardConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "port": {
+          "default": 8787,
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Port",
+          "type": "integer"
+        }
+      },
+      "title": "DashboardConfig",
+      "type": "object"
+    },
+    "DecisionConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "const": "rules-only",
+          "default": "rules-only",
+          "title": "Engine",
+          "type": "string"
+        },
+        "idle_unload_ttl": {
+          "default": 120,
+          "maximum": 86400,
+          "minimum": 0,
+          "title": "Idle Unload Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "DecisionConfig",
+      "type": "object"
+    },
+    "ServiceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "const": "foreground",
+          "default": "foreground",
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "title": "ServiceConfig",
+      "type": "object"
+    },
+    "SourcesConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/XSourceConfig"
+        }
+      },
+      "title": "SourcesConfig",
+      "type": "object"
+    },
+    "XSourceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "XSourceConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "browser": {
+      "$ref": "#/$defs/BrowserConfig"
+    },
+    "concurrency": {
+      "$ref": "#/$defs/ConcurrencyConfig"
+    },
+    "dashboard": {
+      "$ref": "#/$defs/DashboardConfig"
+    },
+    "decision": {
+      "$ref": "#/$defs/DecisionConfig"
+    },
+    "principal_id": {
+      "default": "local-user",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Principal Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "service": {
+      "$ref": "#/$defs/ServiceConfig"
+    },
+    "sources": {
+      "$ref": "#/$defs/SourcesConfig"
+    }
+  },
+  "title": "BaseConfig",
+  "type": "object"
+}

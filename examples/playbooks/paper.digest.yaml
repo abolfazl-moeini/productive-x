@@ -1,0 +1,28 @@
+schema_version: 1
+id: paper.digest
+revision: 1
+priority: 15
+enabled: false
+match:
+  all:
+    - field: attributes.kind
+      op: equals
+      value: paper
+actions:
+  digest:
+    runner: local.python
+    approval: required
+    input_schema:
+      type: object
+      properties:
+        title: {type: string, minLength: 1, maxLength: 120}
+        text: {type: string}
+        links: {type: array}
+      required: [title]
+      additionalProperties: false
+    limits:
+      timeout_s: 30
+      max_output_bytes: 16384
+    capabilities:
+      workspace: isolated
+      network: none

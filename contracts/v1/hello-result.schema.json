@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "dashboard_origin": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Dashboard Origin"
+    },
+    "principal_id": {
+      "title": "Principal Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "server_version": {
+      "title": "Server Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_version",
+    "principal_id"
+  ],
+  "title": "HelloResult",
+  "type": "object"
+}

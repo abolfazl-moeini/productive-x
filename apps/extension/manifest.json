@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Productive-X",
+  "version": "0.1.0",
+  "description": "Local-first information-to-action sensor. Sends captures to the local daemon only.",
+  "permissions": ["storage", "nativeMessaging", "alarms"],
+  "optional_permissions": ["scripting"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Productive-X"
+  }
+}

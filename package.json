@@ -1,0 +1,15 @@
+{
+  "name": "productive-x",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:dom": "vitest run tests/extension tests/dashboard --reporter=verbose",
+    "test:e2e:browser": "node tests/e2e/browser_smoke.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "vitest": "^3.2.4",
+    "playwright-core": "^1.54.0"
+  }
+}

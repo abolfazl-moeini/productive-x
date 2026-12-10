@@ -1,0 +1,108 @@
+{
+  "$defs": {
+    "SubscriberProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Adapter",
+          "type": "string"
+        },
+        "destination_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Destination Ref"
+        },
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "events": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Events",
+          "type": "array"
+        },
+        "max_attempts": {
+          "default": 3,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "output_dir_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Dir Ref"
+        },
+        "revision": {
+          "default": "1",
+          "maxLength": 32,
+          "title": "Revision",
+          "type": "string"
+        },
+        "secret_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secret Ref"
+        },
+        "timeout_s": {
+          "default": 10,
+          "maximum": 300,
+          "minimum": 1,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "adapter"
+      ],
+      "title": "SubscriberProfile",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "subscribers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SubscriberProfile"
+      },
+      "title": "Subscribers",
+      "type": "object"
+    }
+  },
+  "title": "SubscriberFile",
+  "type": "object"
+}

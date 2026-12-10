@@ -1,0 +1,51 @@
+{
+  "$defs": {
+    "ToolRef": {
+      "additionalProperties": false,
+      "properties": {
+        "executable": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Executable",
+          "type": "string"
+        },
+        "script": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Script"
+        }
+      },
+      "required": [
+        "executable"
+      ],
+      "title": "ToolRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "tools": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ToolRef"
+      },
+      "title": "Tools",
+      "type": "object"
+    }
+  },
+  "title": "ToolsFile",
+  "type": "object"
+}

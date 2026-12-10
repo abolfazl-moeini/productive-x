@@ -1,0 +1,14 @@
+schema_version: 1
+runners:
+  local.python:
+    enabled: false
+    adapter: process
+    revision: 1
+    executable_ref: user-tools.python
+    argv: ["-I", "{tool:user-tools.save-note}"]
+    workspace_ref: user-tools.save-note
+    stdin: json
+    timeout_s: 20
+    concurrency_group: local
+    isolation: sandbox
+    network: none

@@ -1,0 +1,217 @@
+{
+  "$defs": {
+    "ActionCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "network": {
+          "default": "none",
+          "enum": [
+            "none",
+            "local-only"
+          ],
+          "title": "Network",
+          "type": "string"
+        },
+        "workspace": {
+          "default": "isolated",
+          "enum": [
+            "isolated",
+            "shared"
+          ],
+          "title": "Workspace",
+          "type": "string"
+        }
+      },
+      "title": "ActionCapabilities",
+      "type": "object"
+    },
+    "ActionLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_output_bytes": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "title": "Max Output Bytes",
+          "type": "integer"
+        },
+        "timeout_s": {
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeout_s",
+        "max_output_bytes"
+      ],
+      "title": "ActionLimits",
+      "type": "object"
+    },
+    "ActionProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "const": "required",
+          "default": "required",
+          "title": "Approval",
+          "type": "string"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/ActionCapabilities"
+        },
+        "input_schema": {
+          "additionalProperties": true,
+          "title": "Input Schema",
+          "type": "object"
+        },
+        "limits": {
+          "$ref": "#/$defs/ActionLimits"
+        },
+        "runner": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Runner",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runner",
+        "input_schema",
+        "limits"
+      ],
+      "title": "ActionProfile",
+      "type": "object"
+    },
+    "MatchCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "pattern": "^([a-z_]+(\\.[a-z_]+)?|attributes\\.[A-Za-z0-9_.\\-]+)$",
+          "title": "Field",
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "equals",
+            "contains",
+            "regex",
+            "host_is"
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "field",
+        "op",
+        "value"
+      ],
+      "title": "MatchCondition",
+      "type": "object"
+    },
+    "PlaybookMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/MatchCondition"
+              },
+              "maxItems": 20,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "All"
+        },
+        "any": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/MatchCondition"
+              },
+              "maxItems": 20,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Any"
+        }
+      },
+      "title": "PlaybookMatch",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "actions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ActionProfile"
+      },
+      "maxProperties": 20,
+      "minProperties": 1,
+      "title": "Actions",
+      "type": "object"
+    },
+    "enabled": {
+      "default": false,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "match": {
+      "$ref": "#/$defs/PlaybookMatch"
+    },
+    "priority": {
+      "maximum": 1000,
+      "minimum": -1000,
+      "title": "Priority",
+      "type": "integer"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "revision",
+    "priority",
+    "match",
+    "actions"
+  ],
+  "title": "PlaybookProfile",
+  "type": "object"
+}

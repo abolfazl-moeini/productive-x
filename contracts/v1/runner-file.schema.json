@@ -1,0 +1,130 @@
+{
+  "$defs": {
+    "RunnerProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Adapter",
+          "type": "string"
+        },
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Argv",
+          "type": "array"
+        },
+        "concurrency_group": {
+          "default": "local",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Concurrency Group",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "env_refs": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Env Refs",
+          "type": "array"
+        },
+        "executable_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Executable Ref"
+        },
+        "isolation": {
+          "default": "sandbox",
+          "enum": [
+            "sandbox",
+            "none"
+          ],
+          "title": "Isolation",
+          "type": "string"
+        },
+        "network": {
+          "default": "none",
+          "enum": [
+            "none",
+            "local-only"
+          ],
+          "title": "Network",
+          "type": "string"
+        },
+        "revision": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "stdin": {
+          "default": "json",
+          "enum": [
+            "json",
+            "none"
+          ],
+          "title": "Stdin",
+          "type": "string"
+        },
+        "timeout_s": {
+          "default": 20,
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Timeout S",
+          "type": "integer"
+        },
+        "workspace_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Ref"
+        }
+      },
+      "required": [
+        "adapter"
+      ],
+      "title": "RunnerProfile",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "runners": {
+      "additionalProperties": {
+        "$ref": "#/$defs/RunnerProfile"
+      },
+      "title": "Runners",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "title": "RunnerFile",
+  "type": "object"
+}

@@ -1,0 +1,28 @@
+schema_version: 1
+id: knowledge.save
+revision: 1
+priority: 10
+enabled: false
+match:
+  all:
+    - field: links.host
+      op: host_is
+      value: example.org
+actions:
+  save:
+    runner: local.python
+    approval: required
+    input_schema:
+      type: object
+      properties:
+        title: {type: string, minLength: 1, maxLength: 120}
+        text: {type: string}
+        links: {type: array}
+      required: [title]
+      additionalProperties: false
+    limits:
+      timeout_s: 20
+      max_output_bytes: 16384
+    capabilities:
+      workspace: isolated
+      network: none

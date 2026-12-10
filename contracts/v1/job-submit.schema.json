@@ -1,0 +1,33 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "idempotency_key": {
+      "pattern": "^[A-Za-z0-9_\\-\\.]{8,128}$",
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "input": {
+      "additionalProperties": true,
+      "maxProperties": 32,
+      "title": "Input",
+      "type": "object"
+    },
+    "proposal_id": {
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "proposal_id",
+    "idempotency_key",
+    "input"
+  ],
+  "title": "JobSubmit",
+  "type": "object"
+}

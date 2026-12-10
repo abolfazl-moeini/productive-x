@@ -1,0 +1,64 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "created_at_ms": {
+      "minimum": 0,
+      "title": "Created At Ms",
+      "type": "integer"
+    },
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "plan_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Plan Hash",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "needs_input",
+        "queued",
+        "running",
+        "cancel_requested",
+        "needs_review",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "summary": {
+      "additionalProperties": true,
+      "title": "Summary",
+      "type": "object"
+    },
+    "updated_at_ms": {
+      "minimum": 0,
+      "title": "Updated At Ms",
+      "type": "integer"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "job_id",
+    "status",
+    "version",
+    "plan_hash",
+    "created_at_ms",
+    "updated_at_ms"
+  ],
+  "title": "JobView",
+  "type": "object"
+}

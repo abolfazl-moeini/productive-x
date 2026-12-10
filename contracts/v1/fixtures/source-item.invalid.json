@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "source_id": "reader.custom",
+  "source_revision": 1,
+  "item_id": "story-7",
+  "revision": 2,
+  "observed_at": "2026-01-01T00:00:00Z",
+  "text": "x",
+  "links": ["http://example.org/not-https"],
+  "relations": [],
+  "attributes": {},
+  "unexpected": true
+}

@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "adapter": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Adapter",
+      "type": "string"
+    },
+    "capabilities": {
+      "additionalProperties": true,
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "component_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Component Id",
+      "type": "string"
+    },
+    "healthy": {
+      "default": true,
+      "title": "Healthy",
+      "type": "boolean"
+    },
+    "revision": {
+      "maxLength": 32,
+      "title": "Revision",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "component_id",
+    "adapter",
+    "revision"
+  ],
+  "title": "CapabilityReport",
+  "type": "object"
+}

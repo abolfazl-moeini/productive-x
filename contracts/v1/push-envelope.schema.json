@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "body": {
+      "additionalProperties": true,
+      "title": "Body",
+      "type": "object"
+    },
+    "cursor": {
+      "minimum": 0,
+      "title": "Cursor",
+      "type": "integer"
+    },
+    "op": {
+      "pattern": "^[a-z_]+(\\.[a-z_]+)*$",
+      "title": "Op",
+      "type": "string"
+    },
+    "v": {
+      "const": 1,
+      "default": 1,
+      "title": "V",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "op",
+    "cursor"
+  ],
+  "title": "PushEnvelope",
+  "type": "object"
+}

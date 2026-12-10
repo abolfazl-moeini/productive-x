@@ -1,0 +1,162 @@
+{
+  "$defs": {
+    "ItemKeySelector": {
+      "additionalProperties": false,
+      "properties": {
+        "attribute": {
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z][\\w\\-]*$",
+          "title": "Attribute",
+          "type": "string"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selector"
+        }
+      },
+      "required": [
+        "attribute"
+      ],
+      "title": "ItemKeySelector",
+      "type": "object"
+    },
+    "SelectorField": {
+      "additionalProperties": false,
+      "properties": {
+        "selector": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Selector",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 64,
+          "pattern": "^(text|[a-zA-Z][\\w\\-]*)$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "selector",
+        "value"
+      ],
+      "title": "SelectorField",
+      "type": "object"
+    },
+    "SourceSelectors": {
+      "additionalProperties": false,
+      "properties": {
+        "item": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Item",
+          "type": "string"
+        },
+        "item_key": {
+          "$ref": "#/$defs/ItemKeySelector"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SelectorField"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SelectorField"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "item",
+        "item_key"
+      ],
+      "title": "SourceSelectors",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "adapter": {
+      "const": "dom.selectors",
+      "default": "dom.selectors",
+      "title": "Adapter",
+      "type": "string"
+    },
+    "capture": {
+      "const": "manual",
+      "default": "manual",
+      "title": "Capture",
+      "type": "string"
+    },
+    "enabled": {
+      "default": false,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "origins": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10,
+      "minItems": 1,
+      "title": "Origins",
+      "type": "array"
+    },
+    "path_prefixes": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Path Prefixes",
+      "type": "array"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "selectors": {
+      "$ref": "#/$defs/SourceSelectors"
+    }
+  },
+  "required": [
+    "id",
+    "revision",
+    "origins",
+    "selectors"
+  ],
+  "title": "SourceProfile",
+  "type": "object"
+}

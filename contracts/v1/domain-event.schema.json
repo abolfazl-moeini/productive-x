@@ -1,0 +1,55 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "title": "Event Id",
+      "type": "string"
+    },
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "job_version": {
+      "minimum": 1,
+      "title": "Job Version",
+      "type": "integer"
+    },
+    "kind": {
+      "pattern": "^[a-z_]+(\\.[a-z_]+)*$",
+      "title": "Kind",
+      "type": "string"
+    },
+    "occurred_at_ms": {
+      "minimum": 0,
+      "title": "Occurred At Ms",
+      "type": "integer"
+    },
+    "payload": {
+      "additionalProperties": true,
+      "maxProperties": 32,
+      "title": "Payload",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "sequence": {
+      "minimum": 1,
+      "title": "Sequence",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "event_id",
+    "sequence",
+    "kind",
+    "job_id",
+    "job_version",
+    "occurred_at_ms"
+  ],
+  "title": "DomainEvent",
+  "type": "object"
+}

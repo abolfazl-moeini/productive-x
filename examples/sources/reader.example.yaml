@@ -1,0 +1,18 @@
+schema_version: 1
+id: reader.custom
+revision: 1
+adapter: dom.selectors
+enabled: false
+origins: ["https://reader.example.org"]
+path_prefixes: ["/news/"]
+capture: manual
+selectors:
+  item: "article[data-id]"
+  item_key:
+    attribute: data-id
+  text:
+    selector: "h2"
+    value: text
+  link:
+    selector: "h2 a"
+    value: href

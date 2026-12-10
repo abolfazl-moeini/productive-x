@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "request_id": "11111111-1111-1111-1111-111111111111",
+  "results": [
+    {
+      "schema_version": 1,
+      "source_id": "reader.custom",
+      "item_id": "story-7",
+      "revision": 2,
+      "outcome_kind": "abstain",
+      "candidate": null,
+      "reason_code": "no_match"
+    }
+  ]
+}

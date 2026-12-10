@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "handoff": {
+      "maxLength": 128,
+      "title": "Handoff",
+      "type": "string"
+    },
+    "origin": {
+      "title": "Origin",
+      "type": "string"
+    },
+    "route": {
+      "maxLength": 256,
+      "title": "Route",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "origin",
+    "route",
+    "handoff"
+  ],
+  "title": "DashboardOpenResult",
+  "type": "object"
+}

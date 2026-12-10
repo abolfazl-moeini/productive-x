@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { captureDomInPage } from "../../apps/extension/capture.js";
+import { parseProfile } from "../../apps/extension/profile-yaml.js";
+import { profileMatchesUrl, validateProfile } from "../../apps/extension/profile.js";
+
+const PROFILE = {
+  id: "reader.custom", revision: 3, adapter: "dom.selectors", enabled: true,
+  origins: ["https://reader.example.org"], path_prefixes: ["/news/"],
+  capture: "manual",
+  selectors: {
+    item: "article[data-id]",
+    item_key: { attribute: "data-id" },
+    text: { selector: "h2", value: "text" },
+    link: { selector: "h2 a", value: "href" },
+  },
+};
+
+describe("F2-dom generic dom.selectors extraction", () => {
+  it("extracts bounded text/link and stable key on a second (non-X) site", () => {
+    document.body.innerHTML =
+      '<article data-id="story-7"><h2><a href="https://reader.example.org/news/7">Headline</a></h2><p>body</p></article>';
+    const out = captureDomInPage(PROFILE);
+    expect(out.diagnostics).toEqual([]);
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0].item_id).toBe("story-7");
+    expect(out.items[0].text).toBe("Headline");
+    expect(out.items[0].links).toEqual(["https://reader.example.org/news/7"]);
+    expect(out.items[0].source_revision).toBe(3);
+  });
+
+  it("rejects unsafe selector values with a diagnostic and no items", () => {
+    document.body.innerHTML = '<article data-id="x"><h2>T</h2></article>';
+    const bad = structuredClone(PROFILE);
+    bad.selectors.text = { selector: "input", value: "value" };
+    const out = captureDomInPage(bad);
+    expect(out.items).toEqual([]);
+    expect(out.diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("enforces exact origin and segment-aware path at runtime", () => {
+    expect(profileMatchesUrl(PROFILE, "https://reader.example.org/news/a")).toBe(true);
+    expect(profileMatchesUrl(PROFILE, "https://reader.example.org/newsie/a")).toBe(false);
+    expect(profileMatchesUrl(PROFILE, "https://sub.reader.example.org/news/a")).toBe(false);
+    expect(profileMatchesUrl(PROFILE, "http://reader.example.org/news/a")).toBe(false);
+    expect(validateProfile(PROFILE)).toEqual([]);
+  });
+
+  it("parses the plan YAML example profile without a rebuild", () => {
+    const yaml = [
+      "schema_version: 1",
+      "id: reader.custom",
+      "revision: 1",
+      "adapter: dom.selectors",
+      "enabled: false",
+      'origins: ["https://reader.example.org"]',
+      'path_prefixes: ["/news/"]',
+      "capture: manual",
+      "selectors:",
+      '  item: "article[data-id]"',
+      "  item_key:",
+      "    attribute: data-id",
+      "  text:",
+      '    selector: "h2"',
+      "    value: text",
+      "  link:",
+      '    selector: "h2 a"',
+      "    value: href",
+    ].join("\n");
+    const parsed = parseProfile(yaml);
+    expect(parsed.id).toBe("reader.custom");
+    expect(parsed.selectors.item_key.attribute).toBe("data-id");
+    expect(parsed.origins).toEqual(["https://reader.example.org"]);
+    expect(() => parseProfile("a: 1\na: 2\n")).toThrow(/duplicate/);
+  });
+});

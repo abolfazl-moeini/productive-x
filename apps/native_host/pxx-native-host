@@ -1,0 +1,11 @@
+#!/bin/sh
+# Dev-checkout launcher: prefer the repo venv interpreter (has deps),
+# fall back to python3 on PATH.
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(dirname "$(dirname "$DIR")")
+if [ -x "$ROOT/.venv/bin/python" ]; then
+  PY="$ROOT/.venv/bin/python"
+else
+  PY=python3
+fi
+exec "$PY" "$DIR/host_main.py"

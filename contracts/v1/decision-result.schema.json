@@ -1,0 +1,119 @@
+{
+  "$defs": {
+    "Candidate": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Action Id",
+          "type": "string"
+        },
+        "playbook_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Playbook Id",
+          "type": "string"
+        },
+        "playbook_revision": {
+          "minimum": 1,
+          "title": "Playbook Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "playbook_id",
+        "action_id",
+        "playbook_revision"
+      ],
+      "title": "Candidate",
+      "type": "object"
+    },
+    "DecisionResultItem": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Candidate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "item_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Item Id",
+          "type": "string"
+        },
+        "outcome_kind": {
+          "enum": [
+            "matched",
+            "abstain",
+            "error"
+          ],
+          "title": "Outcome Kind",
+          "type": "string"
+        },
+        "reason_code": {
+          "pattern": "^[a-z_]+$",
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "source_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+          "title": "Source Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "item_id",
+        "revision",
+        "outcome_kind",
+        "reason_code"
+      ],
+      "title": "DecisionResultItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "request_id": {
+      "pattern": "^[0-9a-fA-F\\-]{36}$",
+      "title": "Request Id",
+      "type": "string"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/DecisionResultItem"
+      },
+      "maxItems": 50,
+      "title": "Results",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "request_id",
+    "results"
+  ],
+  "title": "DecisionResult",
+  "type": "object"
+}

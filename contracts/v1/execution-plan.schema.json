@@ -1,0 +1,176 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "action_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Action Id",
+      "type": "string"
+    },
+    "argv": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Argv",
+      "type": "array"
+    },
+    "capabilities": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "executable": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Executable",
+      "type": "string"
+    },
+    "input": {
+      "additionalProperties": true,
+      "maxProperties": 32,
+      "title": "Input",
+      "type": "object"
+    },
+    "input_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Input Digest",
+      "type": "string"
+    },
+    "item_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Item Id",
+      "type": "string"
+    },
+    "item_revision": {
+      "minimum": 1,
+      "title": "Item Revision",
+      "type": "integer"
+    },
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "limits": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Limits",
+      "type": "object"
+    },
+    "observation_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Observation Digest",
+      "type": "string"
+    },
+    "plan_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Plan Hash",
+      "type": "string"
+    },
+    "playbook_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Playbook Id",
+      "type": "string"
+    },
+    "playbook_revision": {
+      "minimum": 1,
+      "title": "Playbook Revision",
+      "type": "integer"
+    },
+    "policy_version": {
+      "minimum": 1,
+      "title": "Policy Version",
+      "type": "integer"
+    },
+    "principal_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Principal Id",
+      "type": "string"
+    },
+    "proposal_id": {
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "runner_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Runner Id",
+      "type": "string"
+    },
+    "runner_revision": {
+      "minimum": 1,
+      "title": "Runner Revision",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "secret_refs": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Secret Refs",
+      "type": "array"
+    },
+    "source_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,127}$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "source_revision": {
+      "minimum": 1,
+      "title": "Source Revision",
+      "type": "integer"
+    },
+    "stdin_mode": {
+      "default": "json",
+      "enum": [
+        "json",
+        "none"
+      ],
+      "title": "Stdin Mode",
+      "type": "string"
+    },
+    "workspace": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Workspace",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id",
+    "proposal_id",
+    "principal_id",
+    "source_id",
+    "source_revision",
+    "item_id",
+    "item_revision",
+    "playbook_id",
+    "action_id",
+    "playbook_revision",
+    "runner_id",
+    "runner_revision",
+    "executable",
+    "argv",
+    "workspace",
+    "input",
+    "input_digest",
+    "observation_digest",
+    "policy_version",
+    "plan_hash",
+    "created_at"
+  ],
+  "title": "ExecutionPlan",
+  "type": "object"
+}

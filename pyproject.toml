@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "productive-x"
+version = "0.1.0"
+description = "Local-first information-to-action automation (Productive-X)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "pydantic>=2.7",
+  "platformdirs>=4.2",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+pxx = "pxx.cli:main"
+pxx-native-host = "pxx.adapters.native_host:main"
+
+[project.entry-points."pxx.sources"]
+"dom.selectors" = "pxx.adapters.dom_source:DomSelectorsSource"
+
+[project.entry-points."pxx.decision_engines"]
+"rules-only" = "pxx.adapters.rules_engine:RulesOnlyEngine"
+
+[project.entry-points."pxx.runners"]
+"process" = "pxx.adapters.process_runner:ProcessRunner"
+
+[project.entry-points."pxx.subscribers"]
+"markdown_export" = "pxx.adapters.markdown_export:MarkdownExportSubscriber"
+"desktop_notify" = "pxx.adapters.desktop_notify:DesktopNotifySubscriber"
+
+[tool.hatch.build.targets.wheel]
+packages = ["packages/pxx/src/pxx"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"apps/dashboard" = "pxx/dashboard_static"
+"examples" = "pxx/examples_static"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+markers = [
+  "fast: layer 1 fast unit",
+  "contract: layer 2 contract",
+  "security: layer 2 security",
+  "e2e: layer 3 end-to-end",
+]
+
+[tool.uv]
+package = true
+
+[dependency-groups]
+dev = ["pytest>=8"]

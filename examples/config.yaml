@@ -1,0 +1,18 @@
+schema_version: 1
+browser:
+  family: chrome
+  extension_id: null
+sources:
+  x:
+    enabled: false
+decision:
+  engine: rules-only
+  idle_unload_ttl: 120
+concurrency:
+  gpu: 1
+service:
+  mode: foreground
+dashboard:
+  enabled: false
+  port: 8787
+principal_id: local-user

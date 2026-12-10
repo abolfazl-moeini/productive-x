@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "pattern": "^[a-z_]+$",
+      "title": "Code",
+      "type": "string"
+    },
+    "correlation_id": {
+      "maxLength": 64,
+      "title": "Correlation Id",
+      "type": "string"
+    },
+    "retryable": {
+      "default": false,
+      "title": "Retryable",
+      "type": "boolean"
+    },
+    "safe_message": {
+      "maxLength": 300,
+      "title": "Safe Message",
+      "type": "string"
+    }
+  },
+  "required": [
+    "code",
+    "safe_message",
+    "correlation_id"
+  ],
+  "title": "ErrorBody",
+  "type": "object"
+}

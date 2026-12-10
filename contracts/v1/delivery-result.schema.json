@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "next_retry_at_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Next Retry At Ms"
+    },
+    "reason_code": {
+      "pattern": "^[a-z_]+$",
+      "title": "Reason Code",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "delivered",
+        "retry",
+        "dead"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "reason_code"
+  ],
+  "title": "DeliveryResult",
+  "type": "object"
+}
