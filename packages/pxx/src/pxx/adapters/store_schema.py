@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS subscriber_versions (
   subscriber_id TEXT NOT NULL, subscriber_revision TEXT NOT NULL,
   config_json TEXT NOT NULL CHECK (json_valid(config_json)),
   PRIMARY KEY (subscriber_id, subscriber_revision)) STRICT;
+CREATE TABLE IF NOT EXISTS active_subscribers (
+  subscriber_id TEXT PRIMARY KEY NOT NULL, subscriber_revision TEXT NOT NULL,
+  FOREIGN KEY (subscriber_id, subscriber_revision)
+    REFERENCES subscriber_versions(subscriber_id, subscriber_revision)) STRICT;
 CREATE TABLE IF NOT EXISTS outbox (
   event_id TEXT NOT NULL REFERENCES events(event_id), subscriber_id TEXT NOT NULL,
   subscriber_revision TEXT NOT NULL,

@@ -1,6 +1,7 @@
 """Composition root — the ONLY place implementations are selected."""
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -44,7 +45,9 @@ def _db_path(os_platform: LocalOSPlatform) -> str:
 
 def _resolve_runner(config: AppConfig, os_platform, runner_id: str):
     profile = config.runners.runners.get(runner_id)
-    if profile is None or not profile.enabled:
+    if profile is None or not profile.enabled or profile.adapter != "process":
+        return None
+    if profile.isolation != "none" or profile.network != "unrestricted":
         return None
     tool = config.tools.tools.get(profile.executable_ref or "")
     if tool is None:
@@ -55,16 +58,31 @@ def _resolve_runner(config: AppConfig, os_platform, runner_id: str):
     argv = [_resolve_slot(config, token) for token in profile.argv]
     if any(a is None for a in argv):
         return None
+    try:
+        artifact_digest = _artifact_digest(exe.value, profile.argv, argv)
+    except OSError:
+        return None
     workspace_base = Path(os_platform.directories().data_dir) / "workspaces"
     workspace_base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    workspace = workspace_base / runner_id.replace(".", "-")
+    workspace = workspace_base / runner_id
     return {
         "enabled": True, "adapter": profile.adapter, "revision": profile.revision,
         "executable": exe.value, "argv": argv, "workspace": str(workspace),
         "stdin": profile.stdin, "timeout_s": profile.timeout_s,
-        "isolation": profile.isolation, "network": profile.network,
+        "supported_capabilities": {"workspace": "shared", "network": "unrestricted"},
+        "artifact_digest": artifact_digest,
         "secret_refs": [f"env:{name}" for name in profile.env_refs],
     }
+
+
+def _artifact_digest(executable, slots, argv):
+    paths = [executable, *(value for token, value in zip(slots, argv)
+                           if token.startswith("{tool:"))]
+    hashes = []
+    for path in paths:
+        with Path(path).open("rb") as artifact:
+            hashes.append(hashlib.file_digest(artifact, "sha256").digest())
+    return hashlib.sha256(b"".join(hashes)).hexdigest()
 
 
 def _resolve_slot(config: AppConfig, token: str):
@@ -106,14 +124,14 @@ def _subscriber_resolver(config: AppConfig, os_platform):
     return resolve
 
 
-def _snapshot_subs(config, os_platform, store) -> None:
+def _snapshot_subs(config, os_platform, store) -> Result[bool]:
     enabled = [
         (sub_id, profile.revision,
          _subscriber_config(config, os_platform, sub_id, profile))
         for sub_id, profile in config.subscribers.subscribers.items()
         if profile.enabled
     ]
-    store.snapshot_subscribers(enabled)
+    return store.snapshot_subscribers(enabled)
 
 
 def _make_service(config, os_platform, store, registry, clock):
@@ -150,7 +168,10 @@ def build_system(config_dir) -> Result[System]:
     if not reloaded.is_ok:
         store.close()
         return reloaded
-    _snapshot_subs(config, os_platform, store)
+    snapshot = _snapshot_subs(config, os_platform, store)
+    if not snapshot.is_ok:
+        store.close()
+        return snapshot
     principal = config.base.principal_id
     launches = DashboardLaunchService(
         origin=f"http://127.0.0.1:{config.base.dashboard.port}",

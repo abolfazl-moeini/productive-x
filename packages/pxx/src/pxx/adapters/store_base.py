@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 import uuid
 
 from ..core.contracts import DomainEvent, ExecutionPlan, JobView, Proposal
-from ..core.errors import Result
+from ..core.errors import ErrorCode, Result
 from ..core.redaction import redact
 from ..ports.store import DeliveryClaim
 from .store_schema import SCHEMA
@@ -23,17 +24,58 @@ def dt_ms(dt) -> int:
 
 class SqliteStoreBase:
     def __init__(self, path: str):
-        self._conn = sqlite3.connect(path, timeout=5.0, isolation_level=None,
-                                     check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA busy_timeout = 5000")
-        self._conn.executescript(SCHEMA)
+        self._path = path
+        self._local = threading.local()
+        self._connections: list[sqlite3.Connection] = []
+        self._connections_lock = threading.Lock()
+        self._schema_ready = False
         self._conn.execute("PRAGMA user_version = 1")
 
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        # One connection per thread: the daemon loop, IPC handlers and the
+        # dashboard share this store, and explicit BEGIN/COMMIT sequences must
+        # never interleave (or roll back each other) on a single connection.
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._connect()
+            self._local.conn = conn
+            with self._connections_lock:
+                self._connections.append(conn)
+        return conn
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._path, timeout=5.0, isolation_level=None,
+                              check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        with self._connections_lock:
+            if not self._schema_ready:
+                conn.executescript(SCHEMA)
+                self._schema_ready = True
+        return conn
+
     def close(self) -> None:
-        self._conn.close()
+        with self._connections_lock:
+            connections, self._connections = self._connections, []
+        for conn in connections:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        self._local = threading.local()
+
+    def close_thread(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return
+        del self._local.conn
+        with self._connections_lock:
+            if conn in self._connections:
+                self._connections.remove(conn)
+                conn.close()
 
     # -- proposals ------------------------------------------------------
     def put_proposal(self, proposal: Proposal) -> Result[bool]:
@@ -92,8 +134,8 @@ class SqliteStoreBase:
 
     def _active(self) -> list[tuple[str, str]]:
         rows = self._conn.execute(
-            "SELECT subscriber_id, subscriber_revision FROM subscriber_versions"
-        ).fetchall()
+            "SELECT subscriber_id, subscriber_revision FROM active_subscribers "
+            "ORDER BY subscriber_id").fetchall()
         return [(r["subscriber_id"], r["subscriber_revision"]) for r in rows]
 
     # -- queries ---------------------------------------------------------
@@ -127,11 +169,40 @@ class SqliteStoreBase:
 
     # -- outbox ----------------------------------------------------------
     def snapshot_subscribers(self, rows):
-        for sub_id, revision, config in rows:
-            self._conn.execute(
-                "INSERT OR REPLACE INTO subscriber_versions VALUES (?,?,?)",
-                (sub_id, revision, json.dumps(config)))
+        conn = self._conn
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM active_subscribers")
+            for sub_id, revision, config in rows:
+                if not self._activate_subscriber(sub_id, revision, config):
+                    conn.execute("ROLLBACK")
+                    return Result.err(ErrorCode.CONFLICT, "subscriber revision changed")
+            conn.execute(
+                "UPDATE outbox SET state='dead', lease_token=NULL, lease_until=NULL, "
+                "last_error_code='config_error' WHERE state IN ('pending','leased') "
+                "AND NOT EXISTS (SELECT 1 FROM active_subscribers a "
+                "WHERE a.subscriber_id=outbox.subscriber_id "
+                "AND a.subscriber_revision=outbox.subscriber_revision)")
+            conn.execute("COMMIT")
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            return Result.err(ErrorCode.UNAVAILABLE, "subscriber snapshot failed",
+                              retryable=True)
         return Result.ok(True)
+
+    def _activate_subscriber(self, sub_id, revision, config):
+        self._conn.execute(
+            "INSERT OR IGNORE INTO subscriber_versions VALUES (?,?,?)",
+            (sub_id, revision, json.dumps(config)))
+        row = self._conn.execute(
+            "SELECT config_json FROM subscriber_versions "
+            "WHERE subscriber_id=? AND subscriber_revision=?", (sub_id, revision)
+        ).fetchone()
+        if json.loads(row["config_json"]) != config:
+            return False
+        self._conn.execute("INSERT INTO active_subscribers VALUES (?,?)", (sub_id, revision))
+        return True
 
     def register_subscribers(self, rows):
         return self.snapshot_subscribers(rows)

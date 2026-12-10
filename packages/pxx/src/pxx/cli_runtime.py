@@ -1,7 +1,9 @@
 """pxx serve / dashboard commands."""
 from __future__ import annotations
 
+import errno
 import socket
+import stat
 import sys
 import threading
 import time
@@ -15,6 +17,7 @@ from .adapters.framing import read_frame_eof_ok, write_frame
 from .adapters.ipc_server import build_ipc_server
 from .adapters.osplatform import LocalOSPlatform
 from .cli_common import _default_config_dir, _emit, _fail
+from .core.redaction import redact_text
 from .composition import build_system, ensure_private_runtime
 
 
@@ -35,41 +38,91 @@ def _start_dashboard(system):
 def _serve_loop(system) -> None:
     principal = system.config.base.principal_id
     while True:
-        system.service.run_once(principal)
-        system.service.dispatch_once()
+        try:
+            system.service.run_once(principal)
+            system.service.dispatch_once()
+        except Exception as exc:  # keep the foreground daemon alive
+            print(f"pxx: serve loop retry after: {redact_text(str(exc))}",
+                  file=sys.stderr)
         time.sleep(0.2)
 
 
 def cmd_serve(args) -> int:
+    from .core.errors import ErrorCode, Result
+
     config_dir = args.config_dir or _default_config_dir()
+    platform = LocalOSPlatform()
+    ensure_private_runtime(platform)
+    sock = platform.open_local_transport()
+    if not sock.is_ok:
+        return _fail(sock)
+    sock_path = Path(sock.value)
+    try:
+        return _serve_at(sock_path, config_dir)
+    except OSError:
+        return _fail(Result.err(ErrorCode.UNAVAILABLE,
+                                "could not start daemon on the local socket"))
+
+
+def _serve_at(sock_path, config_dir) -> int:
+    import fcntl
+
+    from .core.errors import ErrorCode, Result
+
+    with sock_path.with_suffix(".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return _fail(Result.err(ErrorCode.CONFLICT, "daemon is already running"))
+        if not _remove_stale_socket(sock_path):
+            return _fail(Result.err(ErrorCode.CONFLICT, "local socket is in use"))
+        return _run_daemon(sock_path, config_dir)
+
+
+def _remove_stale_socket(path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISSOCK(mode):
+        return False
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(str(path))
+        except OSError as exc:
+            if exc.errno != errno.ECONNREFUSED:
+                return False
+        else:
+            return False
+    path.unlink()
+    return True
+
+
+def _run_daemon(sock_path, config_dir) -> int:
     built = build_system(config_dir)
     if not built.is_ok:
         return _fail(built)
     system = built.value
-    ensure_private_runtime(system.os_platform)
-    sock = system.os_platform.open_local_transport()
-    if not sock.is_ok:
-        return _fail(sock)
-    sock_path = Path(sock.value)
-    if sock_path.exists():
-        sock_path.unlink()
-    ipc = build_ipc_server(str(sock_path), system.service, system.launches,
-                           system.config.base.principal_id, __version__)
-    threading.Thread(target=ipc.serve_forever, daemon=True).start()
-    dashboard = _start_dashboard(system)
-    print(f"pxx: serving (config={config_dir})", file=sys.stderr)
+    ipc = dashboard = None
     try:
+        dashboard = _start_dashboard(system)
+        ipc = build_ipc_server(str(sock_path), system.service, system.launches,
+                               system.config.base.principal_id, __version__,
+                               close_connection=system.store.close_thread)
+        threading.Thread(target=ipc.serve_forever, daemon=True).start()
+        print(f"pxx: serving (config={config_dir})", file=sys.stderr)
         _serve_loop(system)
     except KeyboardInterrupt:
         pass
     finally:
-        ipc.shutdown()
-        ipc.server_close()
+        if ipc is not None:
+            ipc.shutdown()
+            ipc.server_close()
+            sock_path.unlink(missing_ok=True)
         if dashboard is not None:
             dashboard.shutdown()
             dashboard.server_close()
-        if sock_path.exists():
-            sock_path.unlink()
         system.store.close()
     return 0
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,7 @@ _STATIC = {"app.js": "text/javascript; charset=utf-8",
 def _static_dir() -> Path:
     try:
         from importlib.resources import files
-        candidate = Path(str(files("pxx.dashboard_static")))
+        candidate = Path(str(files("pxx").joinpath("dashboard_static")))
         if (candidate / "index.html").exists():
             return candidate
     except Exception:
@@ -31,6 +32,12 @@ def _static_dir() -> Path:
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "ProductiveX/0.1"
+
+    def finish(self) -> None:
+        try:
+            super().finish()
+        finally:
+            self.server.app["store"].close_thread()
 
     # -- helpers ---------------------------------------------------------
     def _send(self, code, body: bytes, content_type="application/json",
@@ -54,9 +61,6 @@ class _Handler(BaseHTTPRequestHandler):
     def _host_ok(self) -> bool:
         app = self.server.app
         return self.headers.get("Host") == f"127.0.0.1:{app['port']}"
-
-    def _origin_ok(self) -> bool:
-        return self.headers.get("Origin") in (None, self.server.app["launches"].origin)
 
     def _session(self):
         cookie = self.headers.get("Cookie", "")
@@ -88,10 +92,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > _MAX_BODY:
+        if not 0 <= length <= _MAX_BODY:
             raise ValueError("body too large")
         raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw.decode("utf-8")) if raw else {}
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+        if not isinstance(payload, dict):
+            raise ValueError("body must be an object")
+        return payload
 
     def log_message(self, format, *args):  # redacted, minimal
         super().log_message("%s %s", self.command,
@@ -99,6 +106,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- routes ------------------------------------------------------------
     def do_GET(self):
+        if not self._host_ok():
+            return self._json(403, {"error": "host_rejected"})
         parsed = urlparse(self.path)
         path = parsed.path
         if path.startswith("/api/"):
@@ -150,8 +159,9 @@ class _Handler(BaseHTTPRequestHandler):
         app["sessions"][sid] = {"principal": app["principal"], "csrf": csrf,
                                 "created": now}
         cookie = (f"pxx_session={sid}; Path=/; HttpOnly; SameSite=Strict")
-        self._json(200, {"ok": True, "csrf_token": csrf,
-                         "principal": app["principal"]},
+        # This response explicitly delivers a freshly issued CSRF token to the
+        # authenticated browser session. Generic API payloads remain redacted.
+        self._send(200, json.dumps({"ok": True, "csrf_token": csrf}).encode(),
                    extra={"Set-Cookie": cookie})
 
     def _api_get(self, path, parsed):
@@ -180,17 +190,31 @@ class _Handler(BaseHTTPRequestHandler):
             if service is None:
                 return self._json(503, {"error": "unavailable"})
             if action == "approve":
-                result = service.approve_job(app["principal"], job_id)
+                return self._approve(service, app["principal"], job_id)
             elif action == "cancel":
                 result = service.cancel_job(app["principal"], job_id)
             else:
                 return self._json(404, {"error": "not_found"})
-            if not result.is_ok:
-                code = {"not_found": 404, "conflict": 409,
-                        "expired": 409}.get(result.error.code, 400)
-                return self._json(code, {"error": result.error.code})
-            return self._json(200, result.value.model_dump(mode="json"))
+            return self._send_mutation(result)
         return self._json(404, {"error": "not_found"})
+
+    def _approve(self, service, principal, job_id):
+        try:
+            payload = self._body()
+        except ValueError:
+            return self._json(400, {"error": "invalid_request"})
+        digest = payload.get("plan_hash")
+        if set(payload) != {"plan_hash"} or not isinstance(digest, str) \
+                or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+            return self._json(400, {"error": "invalid_request"})
+        self._send_mutation(service.approve_job(principal, job_id, expected_plan_hash=digest))
+
+    def _send_mutation(self, result):
+        if not result.is_ok:
+            code = {"not_found": 404, "conflict": 409,
+                    "expired": 409}.get(result.error.code, 400)
+            return self._json(code, {"error": result.error.code})
+        return self._json(200, result.value.model_dump(mode="json"))
 
     def _events(self, parsed):
         if not self._require_auth():

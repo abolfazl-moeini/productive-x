@@ -70,3 +70,47 @@ def test_f4_e2e_cli_vertical_slice(tmp_path):
     again = store2.get_job(job.value.job_id, "local-user")
     assert again.status == "completed"
     store2.close()
+
+
+@pytest.mark.contract
+def test_f4_contract_browser_capture_can_propose_without_candidate_list(tmp_path):
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    service = _service(tmp_path, store)
+    result = service.ingest_and_decide([make_item()], [], "local-user")
+    assert result.is_ok and len(result.value) == 1
+    assert result.value[0].action_id == "save"
+    store.close()
+
+
+@pytest.mark.security
+def test_f4_security_runner_revision_change_blocks_approved_job(tmp_path):
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    service = _service(tmp_path, store)
+    proposal = service.ingest_and_decide([make_item()], [], "local-user").value[0]
+    request = JobSubmit(proposal_id=proposal.proposal_id,
+                        idempotency_key="changed-runner-0001", input={})
+    job = service.submit_job("local-user", request).value
+    assert service.approve_job("local-user", job.job_id).is_ok
+    resolve = service.runner_resolver
+    service.runner_resolver = lambda runner_id: {**resolve(runner_id), "revision": 2}
+    result = service.run_once()
+    assert result.is_ok and result.value.status == "failed"
+    assert not (tmp_path / "ws" / "note.md").exists()
+    store.close()
+
+
+@pytest.mark.contract
+def test_f4_contract_submit_replay_survives_proposal_expiry(tmp_path):
+    from datetime import timedelta
+
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    service = _service(tmp_path, store)
+    proposal = service.ingest_and_decide([make_item()], [], "local-user").value[0]
+    submit = JobSubmit(proposal_id=proposal.proposal_id,
+                       idempotency_key="expired-replay-0001", input={})
+    first = service.submit_job("local-user", submit)
+    assert first.is_ok
+    service.clock = type("LaterClock", (), {"now": lambda self: NOW + timedelta(hours=2)})()
+    retry = service.submit_job("local-user", submit)
+    assert retry.is_ok and retry.value.job_id == first.value.job_id
+    store.close()

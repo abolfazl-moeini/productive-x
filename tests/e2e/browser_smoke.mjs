@@ -2,28 +2,34 @@
 // native host registration, daemon hello and dashboard handoff launch.
 // Opt-in: PXX_E2E_BROWSER=1 node tests/e2e/browser_smoke.mjs
 import { chromium } from "playwright-core";
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = resolve(new URL("../..", import.meta.url).pathname);
-const EXT = join(ROOT, "apps/extension");
-const pxxBin = existsSync(join(ROOT, ".venv/bin/pxx"))
-  ? join(ROOT, ".venv/bin/pxx") : null;
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const EXT = realpathSync(process.env.PXX_TEST_EXTENSION || join(ROOT, "apps/extension"));
+const pxxBin = process.env.PXX_TEST_PXX || join(ROOT, ".venv/bin/pxx");
 
 function fail(message, code = 1) {
   console.error(`browser-smoke: ${message}`);
   process.exit(code);
 }
 
-if (!pxxBin) fail(".venv/bin/pxx not found; run uv sync first", 2);
+if (!existsSync(pxxBin)) fail("pxx executable not found; run uv sync first", 2);
 if (!existsSync(chromium.executablePath())) {
   fail(`playwright chromium not installed (${chromium.executablePath()}); `
     + "run: npx playwright install chromium", 2);
 }
 
-const tmp = mkdtempSync(join(tmpdir(), "pxx-e2e-"));
+const tmp = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pxx-e2e-"));
+const home = join(tmp, "home");
+const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"),
+  XDG_DATA_HOME: join(home, "data"), XDG_CACHE_HOME: join(home, "cache"),
+  XDG_RUNTIME_DIR: join(tmp, "runtime") };
+mkdirSync(home, { recursive: true });
+mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
 const profileDir = join(tmp, "profile");
 const cfgDir = join(tmp, "cfg");
 let server = null;
@@ -31,19 +37,57 @@ let context = null;
 let extId = null;
 
 function sh(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { encoding: "utf8", cwd: ROOT, ...opts });
+  return execFileSync(cmd, args, { encoding: "utf8", cwd: ROOT, env, ...opts });
+}
+
+function createReviewJob() {
+  sh(pxxBin, ["init", "--config-dir", cfgDir, "--non-interactive"]);
+  sh(pxxBin, ["examples", "playbooks", "knowledge.save", "--config-dir", cfgDir]);
+  const node = process.execPath;
+  const script = join(cfgDir, "tools", "save-note.mjs");
+  writeFileSync(script, `import { writeFileSync } from "node:fs";
+let input = "";
+for await (const chunk of process.stdin) input += chunk;
+writeFileSync("note.md", JSON.parse(input).title);
+`);
+  const configure = `
+import pathlib, sys, yaml
+root = pathlib.Path(sys.argv[1])
+def update(name, apply):
+    path = root / name
+    data = yaml.safe_load(path.read_text())
+    apply(data)
+    path.write_text(yaml.safe_dump(data))
+update("config.yaml", lambda data: data["dashboard"].update(enabled=True, port=0))
+update("runners.yaml", lambda data: data["runners"]["local.python"].update(
+    enabled=True, argv=["{tool:user-tools.save-note}"], isolation="none", network="unrestricted"))
+update("tools.yaml", lambda data: data["tools"].update({
+    "user-tools.python": {"executable": sys.argv[2]},
+    "user-tools.save-note": {"executable": sys.argv[2], "script": "tools/save-note.mjs"}}))
+def playbook(data):
+    data["enabled"] = True
+    data["actions"]["save"]["capabilities"].update(workspace="shared", network="unrestricted")
+update("playbooks/knowledge.save.yaml", playbook)
+update("subscribers.yaml", lambda data: data["subscribers"]["local-md"].update(enabled=True))
+`;
+  const pyBin = join(pxxBin, "..", "python");
+  sh(pyBin, ["-c", configure, cfgDir, node]);
+  const input = join(tmp, "capture.json");
+  writeFileSync(input, JSON.stringify({
+    schema_version: 1, source_id: "reader.custom", source_revision: 1,
+    item_id: "fixture", revision: 1, observed_at: new Date().toISOString(),
+    text: "Release review fixture", links: ["https://example.org/article"],
+  }));
+  const capture = JSON.parse(sh(pxxBin, ["capture", "--config-dir", cfgDir, "--file", input]));
+  const submit = JSON.parse(sh(pxxBin, ["submit", "--config-dir", cfgDir,
+    "--proposal", capture.proposals[0].proposal_id, "--idempotency-key", "browser-fixture-job"]));
+  return submit.job.job_id;
 }
 
 async function main() {
-  sh(pxxBin, ["init", "--config-dir", cfgDir, "--non-interactive"]);
-  // enable dashboard on an ephemeral port for the handoff check
-  sh(pxxBin, ["dashboard", "enable", "--config-dir", cfgDir]);
-  const pyBin = join(ROOT, ".venv/bin/python");
-  sh(pyBin, ["-c",
-    "import sys,yaml,pathlib; p=pathlib.Path(sys.argv[1]); d=yaml.safe_load(p.read_text()); d['dashboard']['port']=0; p.write_text(yaml.safe_dump(d,sort_keys=False))",
-    join(cfgDir, "config.yaml")]);
+  const jobId = createReviewJob();
   server = spawn(pxxBin, ["serve", "--config-dir", cfgDir],
-    { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   const serverLog = [];
   server.stdout.on("data", (d) => serverLog.push(String(d)));
   server.stderr.on("data", (d) => serverLog.push(String(d)));
@@ -58,20 +102,18 @@ async function main() {
     extId += String.fromCharCode(97 + (digest[i] >> 4));
     extId += String.fromCharCode(97 + (digest[i] & 15));
   }
-  sh(pxxBin, ["install-host", "--config-dir", cfgDir, "--browser", "chromium",
-              "--extension-id", extId]);
-  // With --user-data-dir, Chromium resolves native hosts relative to the
-  // profile dir; mirror the registration there for the smoke. Real Chrome
-  // with a default profile uses the Library location written above.
-  const registered = join(process.env.HOME,
-    "Library/Application Support/Chromium/NativeMessagingHosts/com.productive_x.host.json");
+  const registration = JSON.parse(sh(pxxBin, ["install-host", "--config-dir", cfgDir,
+    "--browser", "chromium", "--extension-id", extId]));
+  const registered = registration.path;
   const profileHosts = join(profileDir, "NativeMessagingHosts");
   mkdirSync(profileHosts, { recursive: true });
   writeFileSync(join(profileHosts, "com.productive_x.host.json"),
     readFileSync(registered, "utf8"));
 
   context = await chromium.launchPersistentContext(profileDir, {
-    headless: false,
+    headless: true,
+    channel: "chromium",
+    env,
     args: [
       `--disable-extensions-except=${EXT}`,
       `--load-extension=${EXT}`,
@@ -82,7 +124,7 @@ async function main() {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent("serviceworker", { timeout: 15000 });
   const workerId = await worker.evaluate(() => chrome.runtime.id);
-  if (workerId !== extId) fail(`extension id mismatch: ${workerId} != ${extId}`);
+  if (workerId !== extId) throw new Error("unpacked extension ID mismatch");
   void sh(pxxBin, ["doctor", "--config-dir", cfgDir, "--json"]);
 
   const popup = await context.newPage();
@@ -98,36 +140,48 @@ async function main() {
   let status = "";
   for (let attempt = 0; attempt < 8; attempt += 1) {
     status = await popup.locator("#status").innerText();
-    console.log(`browser-smoke: popup status: ${status}`);
+
     if (/daemon connected/.test(status)) break;
     await new Promise((r) => setTimeout(r, 2000));
     await popup.reload();
   }
-  if (!/daemon connected/.test(status)) fail(`daemon never connected: ${status}`);
+  if (!/daemon connected/.test(status)) {
+    const diagnostic = await worker.evaluate(async () => {
+      const { pxx_status } = await chrome.storage.session.get("pxx_status");
+      return pxx_status?.lastError || "no handshake";
+    });
+    throw new Error(`daemon never connected (${diagnostic}); ${serverLog.join("").slice(-1000)}`);
+  }
 
   // Dashboard launch from the trusted popup must open a tab on the loopback
   // origin carrying a (single-use) handoff fragment, then bootstrap.
   const opening = context.waitForEvent("page", { timeout: 15000 }).catch(() => null);
   await popup.click("#dashboard-btn");
   const dash = await opening;
-  if (!dash) {
-    const msg = await popup.locator("#message").innerText().catch(() => "");
-    fail(`dashboard tab did not open; popup message: ${msg}`);
-  }
-  const url = dash.url();
-  console.log(`browser-smoke: dashboard url origin ok: ${/^http:\/\/127\.0\.0\.1:\d+\//.test(url)}`);
-  if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) fail(`bad dashboard url: ${url}`);
+  if (!dash) throw new Error("dashboard tab did not open");
+  await dash.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 15000 });
   await dash.waitForSelector("#app", { timeout: 15000 });
-  await dash.waitForFunction(
-    () => document.querySelector("#app")?.textContent?.includes("No jobs yet"),
+  const duplicate = spawnSync(pxxBin, ["serve", "--config-dir", cfgDir],
+    { cwd: ROOT, env, encoding: "utf8", timeout: 5000 });
+  if (duplicate.status !== 1 || JSON.parse(duplicate.stdout).error.code !== "conflict") {
+    throw new Error("a second daemon was allowed to take the live socket");
+  }
+  const approval = dash.getByRole("button", { name: "Approve" });
+  await approval.click();
+  await dash.waitForFunction(() =>
+    document.querySelector("#app .badge")?.textContent === "completed",
     { timeout: 15000 });
-  console.log("browser-smoke: PASS (bridge + dashboard handoff + bootstrap)");
+  const persisted = JSON.parse(sh(pxxBin, ["jobs", "show", jobId, "--config-dir", cfgDir]));
+  if (persisted.job.status !== "completed") throw new Error("wrong persisted Job status");
+  console.log("browser-smoke: PASS (bridge, dashboard launch, approval and execution)");
 }
 
 try {
   await main();
 } catch (err) {
-  fail(err instanceof Error ? err.message : String(err));
+  console.error("browser-smoke: bridge or dashboard check failed");
+  if (err instanceof Error) console.error(err.message.split("#", 1)[0]);
+  process.exitCode = 1;
 } finally {
   if (context) await context.close().catch(() => {});
   if (server) server.kill("SIGINT");
@@ -136,4 +190,3 @@ try {
   }
   rmSync(tmp, { recursive: true, force: true });
 }
-process.exit(0);

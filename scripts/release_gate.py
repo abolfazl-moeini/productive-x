@@ -2,12 +2,15 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
 def run(cmd, cwd=ROOT, env=None, check=True):
@@ -39,7 +42,7 @@ def _smoke_in(tmp_path: Path, wheel: Path) -> bool:
     (tmp_path / "home").mkdir()
     pxx = tmp_path / "venv" / "bin" / "pxx"
     version = run([str(pxx), "--version"], env=env)
-    if "0.1.0" not in version.stdout:
+    if version.stdout.strip() != f"pxx {VERSION}":
         print("release gate: version mismatch in clean install")
         return False
     cfg = tmp_path / "cfg"
@@ -51,28 +54,50 @@ def _smoke_in(tmp_path: Path, wheel: Path) -> bool:
         print("release gate: doctor failed in clean install")
         print(doctor.stdout)
         return False
+    python = pxx.with_name("python")
+    extension = run([str(python), "-c",
+                     "import pxx; from pathlib import Path; "
+                     "print(Path(pxx.__file__).with_name('extension_static'))"],
+                    cwd=tmp_path, env=env).stdout.strip()
+    if not (Path(extension) / "manifest.json").is_file():
+        print("release gate: installed extension is missing")
+        return False
+    run(["node", "tests/e2e/browser_smoke.mjs"],
+        env={"PXX_TEST_PXX": str(pxx), "PXX_TEST_EXTENSION": extension})
     return True
 
 
 def main() -> int:
-    for layer in ("fast", "contract", "security", "dom"):
-        run([sys.executable, "scripts/gate.py", layer])
-    run(["uv", "build"])
-    wheels = sorted((ROOT / "dist").glob("*.whl"))
-    if not wheels:
-        print("release gate: no wheel built")
-        return 1
-    wheel = wheels[-1]
-    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    if not clean_install_smoke(wheel):
-        return 1
-    report = {"artifact": wheel.name, "sha256": digest,
-              "version": "0.1.0", "layers": ["fast", "contract", "security", "dom"],
-              "clean_install_doctor": "ok"}
-    (ROOT / "dist" / "release-report.json").write_text(
-        json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
+    layers = ("fast", "contract", "security", "dom", "e2e")
+    for layer in layers:
+        run([sys.executable, "scripts/gate.py", layer],
+            env={"PXX_E2E_BROWSER": "0"})
+    with tempfile.TemporaryDirectory(prefix="pxx-candidate-") as candidate:
+        run(["uv", "build", "--wheel", "--out-dir", candidate])
+        wheels = list(Path(candidate).glob("*.whl"))
+        if len(wheels) != 1:
+            print("release gate: expected exactly one newly built wheel")
+            return 1
+        wheel = wheels[0]
+        digest = wheel_digest(wheel)
+        if not clean_install_smoke(wheel) or wheel_digest(wheel) != digest:
+            return 1
+        dist = ROOT / "dist"
+        dist.mkdir(exist_ok=True)
+        shutil.copyfile(wheel, dist / wheel.name)
+        if wheel_digest(dist / wheel.name) != digest:
+            return 1
+        report = {"artifact": wheel.name, "sha256": digest, "version": VERSION,
+                  "layers": layers, "clean_install_doctor": "ok",
+                  "installed_browser_approval": "ok"}
+        (dist / "release-report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report, indent=2))
     return 0
+
+
+def wheel_digest(path: Path) -> str:
+    with path.open("rb") as payload:
+        return hashlib.file_digest(payload, "sha256").hexdigest()
 
 
 if __name__ == "__main__":

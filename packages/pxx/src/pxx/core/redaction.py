@@ -12,7 +12,7 @@ _PATTERNS = [
     re.compile(r"(?i)(handoff|token|secret|authorization|cookie)=[^&\s\"']+"),
     re.compile(r"(?i)Bearer\s+\S+"),
     re.compile(r"keyring:[^\s\"']+"),
-    re.compile(r"(?i)(sk-[A-Za-z0-9_\-]{8,})"),
+    re.compile(r"(?i)(?<![A-Za-z0-9_])sk-[A-Za-z0-9_\-]{8,}"),
 ]
 
 
@@ -26,10 +26,15 @@ def redact_text(text: str) -> str:
 
 def redact(value: Any) -> Any:
     if isinstance(value, dict):
-        return {k: ("***" if k.lower() in SENSITIVE_KEYS else redact(v))
+        return {k: ("***" if _sensitive_key(k) else redact(v))
                 for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v) for v in value]
     if isinstance(value, str):
         return redact_text(value)
     return value
+
+
+def _sensitive_key(key: str) -> bool:
+    lowered = key.lower().replace("-", "_")
+    return any(marker in lowered for marker in SENSITIVE_KEYS)

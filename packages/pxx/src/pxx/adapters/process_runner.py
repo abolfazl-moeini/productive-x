@@ -6,7 +6,10 @@ final TurnResult from poll(). Output is bounded and redacted before storage.
 from __future__ import annotations
 
 import os
+import selectors
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 from ..core.canonical import canonical_json
@@ -38,8 +41,8 @@ class ProcessRunner:
             # References only in the plan; values resolved here, never logged.
             if name.startswith("env:"):
                 env_key = self._env_refs.get(name[4:], name[4:])
-                if name[4:] in os.environ:
-                    env[env_key] = os.environ[name[4:]]
+                if env_key in os.environ:
+                    env[env_key] = os.environ[env_key]
         return env
 
     def start(self, plan: ExecutionPlan, attempt_id: str) -> Result[RunHandle]:
@@ -55,18 +58,93 @@ class ProcessRunner:
                 return Result.err(ErrorCode.INVALID_REQUEST, "stdin payload too large")
         timeout_s = float(plan.limits.get("timeout_s", 20))
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 [plan.executable, *plan.argv], cwd=str(workspace),
                 env=self._env(plan), shell=False, start_new_session=True,
-                input=stdin_data, capture_output=True, timeout=timeout_s,
-                check=False)
-        except subprocess.TimeoutExpired:
-            result = self._timeout_result(plan)
-            return self._store(attempt_id, result)
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE)
         except OSError as exc:
             return Result.err(ErrorCode.UNAVAILABLE, f"process start failed: {exc}")
-        result = self._result_from(proc, plan)
+        try:
+            stdout, stderr = self._communicate(proc, stdin_data, timeout_s, plan)
+            result = self._result_from(proc, plan, stdout, stderr)
+        except subprocess.TimeoutExpired:
+            self._kill_tree(proc)
+            result = self._timeout_result()
+        except OSError:
+            self._kill_tree(proc)
+            result = TurnResult(status="unknown", error_code="process_io_failed")
+        finally:
+            self._close_pipes(proc)
         return self._store(attempt_id, result)
+
+    @staticmethod
+    def _communicate(proc, stdin_data, timeout_s, plan):
+        deadline = time.monotonic() + timeout_s
+        limits = {proc.stdout: min(plan.limits.get("max_output_bytes", 16384), 16384),
+                  proc.stderr: 4096}
+        if plan.secret_refs:
+            limits = dict.fromkeys(limits, 0)
+        output = {file: bytearray() for file in limits}
+        with selectors.DefaultSelector() as events:
+            for file in limits:
+                events.register(file, selectors.EVENT_READ)
+            if stdin_data:
+                events.register(proc.stdin, selectors.EVENT_WRITE)
+            else:
+                proc.stdin.close()
+            remaining = memoryview(stdin_data)
+            while events.get_map():
+                ready = events.select(max(0.0, deadline - time.monotonic()))
+                if not ready or time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(proc.args, timeout_s)
+                for key, mask in ready:
+                    file = key.fileobj
+                    if mask & selectors.EVENT_WRITE:
+                        remaining = ProcessRunner._write_input(events, file, remaining)
+                        continue
+                    chunk = os.read(file.fileno(), 8192)
+                    if chunk:
+                        output[file].extend(chunk[:max(0, limits[file] - len(output[file]))])
+                    else:
+                        events.unregister(file)
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        return bytes(output[proc.stdout]), bytes(output[proc.stderr])
+
+    @staticmethod
+    def _write_input(events, file, remaining):
+        try:
+            remaining = remaining[os.write(file.fileno(), remaining[:4096]):]
+        except BrokenPipeError:
+            remaining = remaining[:0]
+        if not remaining:
+            events.unregister(file)
+            file.close()
+        return remaining
+
+    @staticmethod
+    def _close_pipes(proc):
+        for file in (proc.stdin, proc.stdout, proc.stderr):
+            file.close()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    @staticmethod
+    def _kill_tree(proc) -> None:
+        # start_new_session puts the child in its own process group, so the
+        # whole tree (including grandchildren) dies together on timeout.
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
     def _store(self, attempt_id: str, result: TurnResult) -> Result[RunHandle]:
         handle = RunHandle(attempt_id=attempt_id, external_id=None)
@@ -74,19 +152,19 @@ class ProcessRunner:
         self._handles[attempt_id] = handle
         return Result.ok(handle)
 
-    def _result_from(self, proc, plan) -> TurnResult:
-        cap = int(plan.limits.get("max_output_bytes", 16384))
-        stdout = redact_text(proc.stdout.decode("utf-8", "replace"))[:cap]
-        stderr = redact_text(proc.stderr.decode("utf-8", "replace"))[:4096]
+    def _result_from(self, proc, plan, stdout: bytes, stderr: bytes) -> TurnResult:
+        # TurnResult bounds output at 16384/4096; align the plan cap to it so a
+        # large max_output_bytes can never raise a validation error mid-run.
+        cap = min(int(plan.limits.get("max_output_bytes", 16384)), 16384)
+        stdout_text = redact_text(stdout.decode("utf-8", "replace"))[:cap]
+        stderr_text = redact_text(stderr.decode("utf-8", "replace"))[:4096]
         return TurnResult(
             status="succeeded" if proc.returncode == 0 else "failed",
-            exit_code=proc.returncode, stdout_redacted=stdout,
-            stderr_redacted=stderr,
+            exit_code=proc.returncode, stdout_redacted=stdout_text,
+            stderr_redacted=stderr_text,
             error_code=None if proc.returncode == 0 else "process_failed")
 
-    def _timeout_result(self, plan) -> TurnResult:
-        # subprocess.run already killed the process group on timeout expiry
-        # via start_new_session handling in CPython; report a known failure.
+    def _timeout_result(self) -> TurnResult:
         return TurnResult(status="failed", error_code="timeout",
                           stderr_redacted="process timed out")
 
@@ -99,14 +177,14 @@ class ProcessRunner:
         return Result.ok(result)
 
     def cancel(self, handle: RunHandle) -> Result[TurnResult]:
+        # Runs are synchronous: by cancel time the attempt is already final.
+        # Report the real outcome instead of fabricating "cancelled", which
+        # would corrupt durable Job state if ever wired to finish_run.
         result = self._results.get(handle.attempt_id)
         if result is None:
             return Result.ok(TurnResult(status="unknown",
                                         error_code="unknown_attempt"))
-        return Result.ok(TurnResult(status="cancelled", exit_code=result.exit_code,
-                                    stdout_redacted=result.stdout_redacted,
-                                    stderr_redacted=result.stderr_redacted,
-                                    error_code="cancelled"))
+        return Result.ok(result)
 
     def recover(self, handle: RunHandle) -> Result[TurnResult]:
         return self.poll(handle)

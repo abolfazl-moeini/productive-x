@@ -2,12 +2,12 @@
 // permission reconcile, dashboard handoff. Never executes page code beyond
 // packaged capture functions injected in the isolated world.
 import { captureDomInPage, captureXInPage } from "./capture.js";
-import { hostPatternForOrigin, profileMatchesUrl } from "./profile.js";
-import { buildRequest, verifyDashboardTarget } from "./wire.js";
+import { BUILTIN_X, hostPatternForOrigin, profileMatchesUrl } from "./profile.js";
+import { PendingRequests, buildRequest, verifyDashboardTarget } from "./wire.js";
 
 const HOST_NAME = "com.productive_x.host";
 const state = {
-  port: null, hello: null, pending: new Map(), seq: 0,
+  port: null, hello: null, pending: new PendingRequests(), seq: 0,
   backoffMs: 1000, connected: false, lastError: null,
 };
 
@@ -35,37 +35,50 @@ function connect() {
   }
   state.port = port;
   port.onMessage.addListener((msg) => {
-    const waiter = state.pending.get(msg.request_id);
-    if (waiter) { state.pending.delete(msg.request_id); waiter(msg); }
+    state.pending.settle(msg.request_id, msg);
   });
   port.onDisconnect.addListener(() => {
+    if (state.port !== port) return;
+    state.lastError = chrome.runtime.lastError?.message || state.lastError;
     state.port = null; state.connected = false; state.hello = null;
-    for (const [, reject] of state.pending) reject(new Error("disconnected"));
-    state.pending.clear();
+    state.pending.failAll(new Error("disconnected"));
     setStatus({ connected: false });
     scheduleReconnect();
   });
-  request("hello", {}, true).then((resp) => {
+  request("hello", {}).then((resp) => {
     if (resp && resp.result) {
       state.connected = true; state.backoffMs = 1000;
       state.hello = resp.result;
+      state.lastError = null;
       setStatus({ connected: true, hello: resp.result });
+    } else {
+      resetHandshake(port, resp?.error?.safe_message);
     }
-  }).catch(() => scheduleReconnect());
+  }).catch((error) => resetHandshake(port, error.message));
 }
 
-function request(op, body, internal = false) {
-  void internal;
-  return new Promise((resolve, reject) => {
-    if (!state.port) { reject(new Error("daemon unavailable")); return; }
-    const requestId = `ext-${++state.seq}-${Date.now()}`;
-    state.pending.set(requestId, resolve, reject);
-    // pending stores resolve only; wrap reject via disconnect handler map
-    state.pending.set(requestId, (msg) => resolve(msg));
-    try {
-      state.port.postMessage(buildRequest(op, body, requestId));
-    } catch (err) { state.pending.delete(requestId); reject(err); }
-  });
+function resetHandshake(port, message) {
+  if (state.port !== port) return;
+  state.lastError = message || "daemon handshake failed";
+  state.port = null;
+  state.hello = null;
+  state.connected = false;
+  port.disconnect();
+  state.pending.failAll(new Error("disconnected"));
+  setStatus({ connected: false });
+  scheduleReconnect();
+}
+
+function request(op, body) {
+  if (!state.port) return Promise.reject(new Error("daemon unavailable"));
+  const requestId = `ext-${++state.seq}-${Date.now()}`;
+  const response = state.pending.add(requestId);
+  try {
+    state.port.postMessage(buildRequest(op, body, requestId));
+  } catch (err) {
+    state.pending.fail(requestId, err);
+  }
+  return response;
 }
 
 async function getProfiles() {
@@ -107,16 +120,26 @@ async function runCapture(sourceId) {
   if (!tab || !tab.id) throw new Error("no active tab");
   const profiles = await getProfiles();
   const profile = profiles.find((p) => p.id === sourceId);
+  const origin = (() => {
+    try { return new URL(tab.url).origin; } catch { return null; }
+  })();
+  if (!origin) throw new Error("active tab has no supported origin");
   const isBuiltinX = sourceId === "x.builtin";
-  if (!isBuiltinX) {
+  if (isBuiltinX) {
+    // The X sensor must also enforce exact origins at runtime.
+    if (!profileMatchesUrl(BUILTIN_X, tab.url || "")) {
+      throw new Error("active tab is outside the X sensor scope");
+    }
+  } else {
     if (!profile) throw new Error("unknown source");
     if (!profileMatchesUrl(profile, tab.url || "")) {
       throw new Error("active tab is outside the granted source scope");
     }
-    const granted = await Promise.all(profile.origins.map((o) =>
-      chrome.permissions.contains({ origins: [hostPatternForOrigin(o)] })));
-    if (!granted.some(Boolean)) throw new Error("source permission not granted");
   }
+  const granted = await chrome.permissions.contains({
+    permissions: ["scripting"], origins: [hostPatternForOrigin(origin)],
+  });
+  if (!granted) throw new Error("source permission not granted");
   const fn = isBuiltinX ? captureXInPage : captureDomInPage;
   const args = isBuiltinX ? [] : [profile];
   const results = await chrome.scripting.executeScript({
@@ -146,18 +169,13 @@ async function submitProposal(proposalId) {
   const proposals = (await chrome.storage.session.get("pxx_proposals")).pxx_proposals || [];
   const proposal = proposals.find((p) => p.proposal_id === proposalId);
   if (!proposal) throw new Error("proposal not found");
-  const keyField = `pxx_idem_${proposalId}`;
-  const stored = await chrome.storage.session.get(keyField);
-  // Retained until ack so a retry reuses the same idempotency key; never
-  // resubmitted automatically on reconnect.
-  const idempotencyKey = stored[keyField] || crypto.randomUUID();
-  await chrome.storage.session.set({ [keyField]: idempotencyKey });
+  // One stable submission identity per proposal, including after a lost reply.
+  const idempotencyKey = `proposal-${proposal.proposal_id}`;
   const resp = await request("job.submit", {
     submit: { proposal_id: proposalId, idempotency_key: idempotencyKey,
               input: proposal.input || {} },
   });
   if (resp.error) throw new Error(resp.error.safe_message || "submit failed");
-  await chrome.storage.session.remove(keyField);
   return resp.result;
 }
 
@@ -174,8 +192,9 @@ async function openDashboard(jobId) {
   // handoff copy dropped here; only the new tab briefly holds it in fragment
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  void _sender;
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || sender.id !== chrome.runtime.id
+      || sender.url !== chrome.runtime.getURL("popup.html")) return false;
   const respond = (promise) => {
     promise.then((v) => sendResponse({ ok: true, value: v }))
       .catch((e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
@@ -195,13 +214,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === "permissions-changed") return respond(reconcile());
   if (msg.type === "reconnect") { state.backoffMs = 1000; connect(); return respond(Promise.resolve(true)); }
-  // Content-script (page) messages may request capture only — never dashboard.
-  if (msg.type === "chip-capture") {
-    return respond((async () => {
-      const items = await runCapture(msg.sourceId || "x.builtin");
-      return decideAndStore(items, msg.candidates || []);
-    })());
-  }
   // Trusted popup messages below require an explicit user-gesture flag set
   // by popup click handlers.
   if (msg.userGesture !== true) {

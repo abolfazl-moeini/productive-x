@@ -61,7 +61,8 @@
           "default": "none",
           "enum": [
             "none",
-            "local-only"
+            "local-only",
+            "unrestricted"
           ],
           "title": "Network",
           "type": "string"

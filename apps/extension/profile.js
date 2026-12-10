@@ -1,6 +1,14 @@
 // Source profile validation + exact origin/path matching (runtime re-check).
 export const UNSAFE_VALUES = new Set(["value", "password", "checked", "selected"]);
 
+// Declared origins of the built-in X sensor; runCapture re-checks the active
+// tab against this scope exactly like a dom.selectors profile.
+export const BUILTIN_X = {
+  id: "x.builtin", adapter: "x.builtin", revision: 1, enabled: true,
+  origins: ["https://x.com", "https://twitter.com"],
+  path_prefixes: [], capture: "manual",
+};
+
 export function validateProfile(p) {
   const errors = [];
   if (!p || typeof p !== "object") return ["profile must be an object"];

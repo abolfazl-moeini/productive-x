@@ -21,6 +21,22 @@ def test_f1_fast_init_idempotent_and_private(tmp_path):
 
 
 @pytest.mark.contract
+def test_f3_contract_ipc_socket_is_owner_only():
+    import os
+    import stat
+    import tempfile
+    from pxx.adapters.ipc_server import build_ipc_server
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "s.sock")
+        server = build_ipc_server(path, None, None, "local-user", "0.1.0")
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        finally:
+            server.server_close()
+        assert mode == 0o600, oct(mode)
+
+
+@pytest.mark.contract
 def test_f5_contract_dashboard_host_csrf_and_handoff(tmp_path):
     from pxx.adapters.dashboard_server import build_dashboard_server
     from pxx.adapters.store_sqlite import SqliteStore
@@ -30,8 +46,15 @@ def test_f5_contract_dashboard_host_csrf_and_handoff(tmp_path):
     store = SqliteStore(str(tmp_path / "db.sqlite3"))
     launches = DashboardLaunchService(origin="http://127.0.0.1:0", enabled=True,
                                       job_owner=lambda jid: None)
+    from pxx.core.errors import ErrorCode, Result
+
+    class Service:
+        def approve_job(self, principal, job_id, expected_plan_hash=None):
+            assert (principal, job_id, expected_plan_hash) == ("local-user", "nonexistent", "a" * 64)
+            return Result.err(ErrorCode.NOT_FOUND, "job not found")
+
     server, port = build_dashboard_server(store, launches, host="127.0.0.1", port=0,
-                                          clock=lambda: dt.datetime.now(dt.timezone.utc))
+                                          clock=lambda: dt.datetime.now(dt.timezone.utc), service=Service())
     launches.origin = f"http://127.0.0.1:{port}"
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
@@ -46,6 +69,11 @@ def test_f5_contract_dashboard_host_csrf_and_handoff(tmp_path):
         with pytest.raises(urllib.error.HTTPError) as ei2:
             urllib.request.urlopen(base + "/api/jobs", timeout=5)
         assert ei2.value.code == 401
+        # Static routes also validate Host (no DNS-rebinding reads).
+        req = urllib.request.Request(base + "/", headers={"Host": "evil.example:1"})
+        with pytest.raises(urllib.error.HTTPError) as ei_static:
+            urllib.request.urlopen(req, timeout=5)
+        assert ei_static.value.code == 403
         # Bootstrap with handoff.
         opened = launches.request_open(principal_id="local-user", caller_role="cli",
                                        job_id=None, now=dt.datetime.now(dt.timezone.utc))
@@ -71,6 +99,14 @@ def test_f5_contract_dashboard_host_csrf_and_handoff(tmp_path):
         with pytest.raises(urllib.error.HTTPError) as ei3:
             opener.open(req, timeout=5)
         assert ei3.value.code == 403
+        # The token returned by bootstrap authorizes the reviewed plan hash.
+        req = urllib.request.Request(base + "/api/jobs/nonexistent/approve",
+                                     data=json.dumps({"plan_hash": "a" * 64}).encode(),
+                                     headers={"Content-Type": "application/json", "Origin": base,
+                                              "X-CSRF-Token": payload["csrf_token"]})
+        with pytest.raises(urllib.error.HTTPError) as mutation:
+            opener.open(req, timeout=5)
+        assert mutation.value.code == 404
         # Reused handoff rejected.
         req = urllib.request.Request(base + "/api/bootstrap", data=body, method="POST",
                                      headers={"Content-Type": "application/json", "Origin": base})
@@ -79,5 +115,34 @@ def test_f5_contract_dashboard_host_csrf_and_handoff(tmp_path):
         assert ei4.value.code in (401, 403)
     finally:
         server.shutdown()
+        server.server_close()
+        store.close()
+
+
+@pytest.mark.contract
+def test_f5_contract_http_request_releases_thread_database_connection(tmp_path):
+    import urllib.request
+
+    from pxx.adapters.dashboard_server import build_dashboard_server
+    from pxx.adapters.store_sqlite import SqliteStore
+    from pxx.core.handoff import DashboardLaunchService
+
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    launches = DashboardLaunchService(origin="http://127.0.0.1:0", enabled=True,
+                                      job_owner=lambda job_id: None)
+    server, port = build_dashboard_server(store, launches, "127.0.0.1", 0, lambda: None)
+    server.daemon_threads = False
+    server.app["sessions"]["fixture"] = {"principal": "local-user"}
+    worker = threading.Thread(target=server.handle_request)
+    worker.start()
+    try:
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/api/jobs",
+                                         headers={"Cookie": "pxx_session=fixture"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 200
+        worker.join(timeout=5)
+        server.server_close()
+        assert len(store._connections) == 1
+    finally:
         server.server_close()
         store.close()

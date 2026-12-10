@@ -95,6 +95,45 @@ def test_f4_contract_rollback_on_bad_outbox_snapshot(tmp_path):
 
 
 @pytest.mark.contract
+def test_f4_contract_active_subscribers_latest_revision_only(tmp_path):
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    store.register_subscribers([("md.sub", "1", {})])
+    store.register_subscribers([("md.sub", "2", {})])
+    assert store.active_subscribers() == [("md.sub", "2")]
+    store.close()
+
+
+@pytest.mark.contract
+def test_f4_contract_store_connections_are_thread_local(tmp_path):
+    import json
+    import threading
+    from datetime import datetime, timedelta, timezone
+    from pxx.core.contracts import Proposal
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    proposal = Proposal(proposal_id="11111111-1111-1111-1111-111111111111",
+                        principal_id="local-user", source_id="reader.custom",
+                        source_revision=1, item_id="item-1", item_revision=1,
+                        playbook_id="knowledge.save", action_id="save",
+                        playbook_revision=1, input={"title": "T"},
+                        created_at=now, expires_at=now + timedelta(hours=1))
+    store._conn.execute("BEGIN IMMEDIATE")
+    store._conn.execute(
+        "INSERT INTO proposals VALUES (?,?,?,?,?)",
+        (proposal.proposal_id, proposal.principal_id,
+         json.dumps(proposal.model_dump(mode="json")), 0, 1))
+    seen = {}
+    reader = threading.Thread(
+        target=lambda: seen.update(proposal=store.get_proposal(proposal.proposal_id)))
+    reader.start()
+    reader.join(10)
+    store._conn.execute("ROLLBACK")
+    assert not reader.is_alive()
+    assert seen["proposal"] is None, "uncommitted write leaked across threads"
+    store.close()
+
+
+@pytest.mark.contract
 def test_f4_contract_outbox_rows_and_subscriber_failure_isolation(tmp_path):
     store = SqliteStore(str(tmp_path / "db.sqlite3"))
     store.register_subscribers([("md.sub", "1", {})])
@@ -111,4 +150,41 @@ def test_f4_contract_outbox_rows_and_subscriber_failure_isolation(tmp_path):
     store.finish_delivery(rows[0].event.event_id, "md.sub", "tok1", "dead", "boom", None, 10**15)
     job = store.get_job(plan.job_id, "local-user")
     assert job is not None and job.status == "needs_input"  # subscriber failure != job change
+    store.close()
+
+
+@pytest.mark.contract
+def test_f4_contract_expired_claim_requires_review(tmp_path):
+    from pxx.adapters.store_base import dt_ms
+    from pxx.core.contracts import JobSubmit
+    from pxx.core.planning import new_approval
+    import uuid
+
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    proposal = _proposal(store)
+    plan = _plan(str(uuid.uuid4()), proposal)
+    request = JobSubmit(proposal_id=proposal.proposal_id, idempotency_key="crash-key-01", input={})
+    assert store.submit_job("local-user", request, plan.job_id, plan).is_ok
+    now = dt_ms(proposal.created_at)
+    assert store.approve(new_approval(plan.job_id, plan.plan_hash, "local-user",
+                                      proposal.created_at), now).is_ok
+    assert store.claim_next("local-user", now, "old-token", now + 1) is not None
+    store.close()
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    assert store.claim_next("local-user", now + 20_002, "new-token", now + 20_010) is None
+    assert store.get_job(plan.job_id, "local-user").status == "needs_review"
+    assert store.list_events()[-1].kind == "job.needs_review"
+    store.close()
+
+
+@pytest.mark.contract
+def test_f4_contract_subscriber_snapshot_can_remove_and_reactivate_revision(tmp_path):
+    store = SqliteStore(str(tmp_path / "db.sqlite3"))
+    assert store.snapshot_subscribers([("md.sub", "1", {"events": ["job.completed"]})]).is_ok
+    assert store.snapshot_subscribers([]).is_ok
+    assert store.active_subscribers() == []
+    assert store.snapshot_subscribers([("md.sub", "2", {})]).is_ok
+    assert store.snapshot_subscribers([("md.sub", "1", {"events": ["job.completed"]})]).is_ok
+    assert store.active_subscribers() == [("md.sub", "1")]
+    assert not store.snapshot_subscribers([("md.sub", "1", {"events": []})]).is_ok
     store.close()

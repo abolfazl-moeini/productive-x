@@ -45,7 +45,7 @@ class ActionLimits(Strict):
 
 class ActionCapabilities(Strict):
     workspace: Literal["isolated", "shared"] = "isolated"
-    network: Literal["none", "local-only"] = "none"
+    network: Literal["none", "local-only", "unrestricted"] = "none"
 
 
 class ActionProfile(Strict):
@@ -83,7 +83,7 @@ class RunnerProfile(Strict):
     timeout_s: int = Field(default=20, ge=1, le=3600)
     concurrency_group: str = Field(default="local", pattern=_ID)
     isolation: Literal["sandbox", "none"] = "sandbox"
-    network: Literal["none", "local-only"] = "none"
+    network: Literal["none", "local-only", "unrestricted"] = "none"
     env_refs: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("argv")

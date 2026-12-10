@@ -45,7 +45,7 @@ class DomSelectorsSource:
                 if spec and spec.value not in ("text",) and \
                         spec.value not in allowed_attrs:
                     raise ValueError(f"unsafe selector value: {spec.value}")
-            if fields.item_key.value in _UNSAFE_ATTRS:
+            if fields.item_key.attribute in _UNSAFE_ATTRS:
                 raise ValueError("unsafe item_key attribute")
         text = str(raw.get("text", ""))[:_MAX_TEXT]
         links = [str(x) for x in (raw.get("links") or [])][: _MAX_LINKS]

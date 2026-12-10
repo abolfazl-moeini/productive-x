@@ -40,6 +40,7 @@ packages = ["packages/pxx/src/pxx"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "apps/dashboard" = "pxx/dashboard_static"
+"apps/extension" = "pxx/extension_static"
 "examples" = "pxx/examples_static"
 
 [tool.pytest.ini_options]

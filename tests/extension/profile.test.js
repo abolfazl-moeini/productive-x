@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { captureDomInPage } from "../../apps/extension/capture.js";
 import { parseProfile } from "../../apps/extension/profile-yaml.js";
-import { profileMatchesUrl, validateProfile } from "../../apps/extension/profile.js";
+import { BUILTIN_X, profileMatchesUrl, validateProfile } from "../../apps/extension/profile.js";
 
 const PROFILE = {
   id: "reader.custom", revision: 3, adapter: "dom.selectors", enabled: true,
@@ -26,6 +26,24 @@ describe("F2-dom generic dom.selectors extraction", () => {
     expect(out.items[0].text).toBe("Headline");
     expect(out.items[0].links).toEqual(["https://reader.example.org/news/7"]);
     expect(out.items[0].source_revision).toBe(3);
+  });
+
+  it("skips keyless items with a diagnostic instead of unstable index ids", () => {
+    document.body.innerHTML =
+      '<article data-id="story-1"><h2>A</h2></article><article><h2>B</h2></article>';
+    const wideItem = structuredClone(PROFILE);
+    wideItem.selectors.item = "article"; // matches nodes without the key attr
+    const out = captureDomInPage(wideItem);
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0].item_id).toBe("story-1");
+    expect(out.diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("scopes the builtin X sensor to its declared origins at runtime", () => {
+    expect(profileMatchesUrl(BUILTIN_X, "https://x.com/home")).toBe(true);
+    expect(profileMatchesUrl(BUILTIN_X, "https://twitter.com/i")).toBe(true);
+    expect(profileMatchesUrl(BUILTIN_X, "https://evil.example.com/article")).toBe(false);
+    expect(profileMatchesUrl(BUILTIN_X, "http://x.com/home")).toBe(false);
   });
 
   it("rejects unsafe selector values with a diagnostic and no items", () => {

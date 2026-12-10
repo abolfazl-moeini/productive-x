@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildRequest, verifyDashboardTarget } from "../../apps/extension/wire.js";
+import { PendingRequests, buildRequest, verifyDashboardTarget } from "../../apps/extension/wire.js";
 
 describe("F2-dom manifest least privilege", () => {
   it("has no required host permissions, all_urls, or debugger", () => {
@@ -29,5 +29,26 @@ describe("F5-contract wire dashboard target verification", () => {
   it("builds versioned request envelopes", () => {
     expect(buildRequest("hello", {}, "r1"))
       .toEqual({ v: 1, request_id: "r1", op: "hello", body: {} });
+  });
+});
+
+describe("F2-dom pending request lifecycle", () => {
+  it("rejects every waiter when the port disconnects", async () => {
+    const pending = new PendingRequests();
+    const first = pending.add("r1");
+    const second = pending.add("r2");
+    pending.failAll(new Error("disconnected"));
+    await expect(first).rejects.toThrow("disconnected");
+    await expect(second).rejects.toThrow("disconnected");
+    expect(pending.size).toBe(0);
+  });
+
+  it("settles only the matching request id once", async () => {
+    const pending = new PendingRequests();
+    const waiter = pending.add("r9");
+    expect(pending.settle("r8", { ignored: true })).toBe(false);
+    expect(pending.settle("r9", { result: 1 })).toBe(true);
+    await expect(waiter).resolves.toEqual({ result: 1 });
+    expect(pending.settle("r9", { result: 2 })).toBe(false);
   });
 });

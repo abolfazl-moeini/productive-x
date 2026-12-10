@@ -24,10 +24,16 @@ export function captureDomInPage(profile) {
   };
   const items = [];
   const nodes = document.querySelectorAll(profile.selectors.item);
-  nodes.forEach((node, index) => {
+  nodes.forEach((node) => {
     const keyEl = profile.selectors.item_key.selector
       ? node.querySelector(profile.selectors.item_key.selector) : node;
     const rawKey = keyEl ? keyEl.getAttribute(keyAttr) : null;
+    if (!rawKey) {
+      // A fabricated positional id would let different items collide on one
+      // identity; skip and report instead.
+      diagnostics.push(`missing item key attribute: ${keyAttr}`);
+      return;
+    }
     const link = linkSpec ? readField(node, linkSpec, "") : "";
     const links = [];
     if (link) {
@@ -38,7 +44,7 @@ export function captureDomInPage(profile) {
     }
     items.push({
       source_id: profile.id, source_revision: profile.revision,
-      item_id: rawKey || `item-${index}`, revision: 1,
+      item_id: rawKey, revision: 1,
       text: readField(node, textSpec, "").slice(0, 20000), links,
       relations: [], attributes: {},
     });

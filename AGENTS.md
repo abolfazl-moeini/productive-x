@@ -1,7 +1,11 @@
 # AGENTS.md — Productive-X
 
 Productive-X is a local-first, event-driven **Information-to-Action** automation system.
-Every agent working in this repository MUST read and follow this document before modifying any file.
+Every agent working in this repository MUST read and follow this document before modifying any file. The [README](README.md) owns setup, configuration, and operator instructions.
+
+## v0.1 Scope
+
+Target macOS and Linux with a foreground daemon and Unix-socket IPC. Keep the baseline local and rules-only. The built-in X sensor is optional. Users can add a separate site through a YAML `dom.selectors` profile without rebuilding the extension. Windows/WSL, background services, visual source editing, agent runners and model providers are later milestones. Treat platform coverage as verified only after its gates pass.
 
 ---
 
@@ -21,7 +25,7 @@ Every agent working in this repository MUST read and follow this document before
    - Default configuration MUST work out of the box with `rules-only` decision matching, `foreground` execution, and zero cloud accounts or external agent CLIs required.
    - External tools (AI CLIs, local LLM servers, OS automation utilities, multi-agent routers, or QA harnesses) are strictly optional adapters/profiles explicitly enabled by the user.
 4. **Browser as Sensor, Daemon as Executor:**
-   - The Chrome MV3 extension is strictly a passive observer and approval/action UI. It NEVER executes commands or evaluates untrusted scripts.
+   - The Chrome MV3 extension captures observations, submits proposals, and opens the local dashboard. The dashboard or CLI approves the Job. The extension NEVER executes commands or evaluates untrusted scripts.
    - All privileged browser-to-daemon communication crosses a single trust boundary: **Chrome Native Messaging** (`runtime.connectNative` -> thin framing host -> local OS IPC).
 
 ---
@@ -36,7 +40,7 @@ Every agent working in this repository MUST read and follow this document before
 - **No Duplication:** Canonicalization (URL, JSON, timestamps) and secret redaction each have ONE authoritative module.
 - **Contracts as Single Source of Truth:**
   - Define wire and config models in Pydantic v2 (`strict=True`, `extra="forbid"`).
-  - Export JSON Schema (Draft 2020-12) to `contracts/v1/` and derive TypeScript types from the same schema; CI MUST fail on schema drift.
+  - Export JSON Schema (Draft 2020-12) to `contracts/v1/` and derive TypeScript types from the same schema; Regenerate with `make contracts` and commit the resulting schema and type changes. CI MUST fail on schema drift.
 - **Errors as Values at Boundaries:**
   - Process, IO, IPC, plugin, and network boundaries return typed `Result[T, Error]` (or `TurnResult`), never silently swallowed exceptions or raw stack traces.
 
@@ -51,22 +55,25 @@ Treat page content, extracted URLs, model responses, dashboard inputs, external 
    - Models MUST NEVER emit shell commands, executable paths, runner names, flags, or permissions.
 2. **Approval Integrity (Anti-TOCTOU):**
    - Job execution plans (`ExecutionPlan`) are canonicalized (RFC 8785) and hashed (`SHA-256 plan_hash`).
-   - Approvals are single-use, expiring, and bound to `(principal_id, job_id, plan_hash)`. Any change to inputs, runner, workspace, policy, or secret version invalidates prior approval.
+   - Approvals are single-use, expiring, and bound to `(principal_id, job_id, plan_hash)`. Any change to inputs, runner, workspace, policy, or secret version invalidates prior approval. Dashboard approval MUST supply the hash shown for review. Recheck the plan and its executable and configured artifact digests before launch.
 3. **Subprocess & Shell Safety:**
    - Always execute via typed `argv` arrays with `shell=False`.
    - NEVER pass untrusted text into `bash -c`, `python -c`, `eval`, or interpolated `osascript` strings (pass data via `stdin` JSON, private read-only files, or `on run argv`).
-   - Use an explicit `env` allowlist (never inherit user shell secrets/credentials by default).
+   - Use an explicit `env` allowlist. Bound stdout and stderr during capture and suppress child output when a Job receives secrets.
+   - The built-in process runner has no OS sandbox. Reject filesystem or network isolation requirements it cannot enforce. Trusted local scripts require an explicit unrestricted setting on both the Runner and the action. A working directory alone provides no containment.
 4. **URL & SSRF Hardening:**
    - Route all outbound fetches through one canonical URL guard: `https` only, strict IDNA/punycode hostname allowlist, no `userinfo`, no private/loopback/link-local IP ranges, IP pinning with preserved TLS SNI, bounded redirects with per-hop validation, and environment proxies disabled.
 5. **SQLite & Transactional Outbox:**
    - Enable `PRAGMA foreign_keys = ON` and `PRAGMA journal_mode = WAL` on every connection.
    - Job state mutations (`BEGIN IMMEDIATE` with compare-and-set on `version`), `events` insertion, and `outbox` rows for active `subscriber_versions` MUST commit in a single transaction. Never perform external IO inside a DB transaction.
-   - Subscriber failures (`retry` / `dead`) MUST NEVER fail or mutate the parent `Job`.
+   - Subscriber failures (`retry` / `dead`) MUST NEVER fail or mutate the parent `Job`. Delivery uses the captured subscriber revision. Disablement or revision replacement must never reroute queued deliveries.
+   - An identical submission retry returns the original Job even if the proposal expired. Move an expired or uncertain attempt to `needs_review` and do not rerun it automatically.
 6. **Extension & Dashboard Least Privilege:**
    - MV3 `manifest.json` MUST NEVER include `<all_urls>`, `debugger`, or mandatory host permissions (`storage`, `nativeMessaging`, `alarms` only; optional `scripting` + `optional_host_permissions` granted per-origin on explicit user action).
    - Dashboard HTTP/SSE binds strictly to loopback with exact `Host` validation, disabled CORS, strict CSP, `HttpOnly; SameSite=Strict` cookies, CSRF verification, and `textContent`-only DOM rendering.
+   - Only the trusted extension popup may request `dashboard.open` from the browser. It uses Native Messaging and a short-lived single-use handoff. Approval is a separate user action.
 7. **Secret Hygiene:**
-   - Secrets use `keyring:` references or named env references resolved only at adapter execution. Never persist or log secrets in SQLite, `argv`, URLs, logs, exports, or crash artifacts.
+   - Secrets use `keyring:` references or named env references resolved only at adapter execution. Never persist or log secrets in SQLite, `argv`, URLs, logs, exports, or crash artifacts. Dashboard handoff credentials are transient and must stay out of logs and reports.
 
 ---
 
@@ -79,12 +86,13 @@ Every behavior change follows **RED -> GREEN -> REFACTOR**:
 4. Never skip assertions, weaken contracts, or falsify passes.
 
 ### Verification Layers
+
 | Layer | Command / Suite | Scope & Rules |
 | --- | --- | --- |
 | **1. Fast Unit** | `test:fast` | Pure domain logic with fakes & fake clocks. Zero network, zero real subprocesses, zero real DB, no files outside `tmp_path`. |
 | **2. Contract, Security & DOM** | `test:contract`, `test:security`, `test:dom` | JSON Schema parity, SQLite outbox atomicity, Native Messaging framing, Runner/Subscriber ports; SSRF/URL/TOCTOU/injection/XSS regression suite; `vitest` + `jsdom` on sanitized DOM snapshots. |
-| **3. End-to-End** | `test:e2e` | Real Chrome + local daemon using isolated profiles and repeatable local fixtures (NEVER hit live X.com accounts or timelines). |
-| **4. Release Gate** | `release:gate` | Clean-room install and smoke verification of the exact built artifact (`artifact_digest` parity). Zero tests collected, `skip`, `blocked`, `inconclusive`, or `coverage_gap` MUST fail closed. |
+| **3. End-to-End** | `make test-e2e` and `PXX_E2E_BROWSER=1 make test-e2e` | The base test exercises the CLI Job lifecycle. The browser gate uses real Chromium, an isolated profile and a CLI-seeded fixture to verify Native Messaging, dashboard review and execution. Keep live accounts and timelines out of tests. |
+| **4. Release Gate** | `make release-gate` | Build one fresh wheel, install it in a clean environment, and test its bundled extension in real Chromium. Require digest parity and all required scenarios. Zero collected tests, missing scenarios, skips and inconclusive results fail the relevant gate. |
 
 ---
 

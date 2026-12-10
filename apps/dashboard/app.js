@@ -11,13 +11,13 @@ export function createJobCard(job, handlers) {
   badge.className = "badge";
   badge.textContent = job.status;
   card.append(title, meta, badge);
-  const canAct = ["needs_input", "queued", "running", "cancel_requested"].includes(job.status);
+  const canAct = ["needs_input", "queued", "running"].includes(job.status);
   if (canAct && handlers) {
     if (job.status === "needs_input") {
       const approve = document.createElement("button");
       approve.type = "button";
       approve.textContent = "Approve";
-      approve.addEventListener("click", () => handlers.onApprove(job.job_id));
+      approve.addEventListener("click", () => handlers.onApprove(job.job_id, job.plan_hash));
       card.appendChild(approve);
     }
     const cancel = document.createElement("button");
@@ -67,19 +67,21 @@ async function bootstrap() {
   }
 }
 
-async function mutate(jobId, action) {
+async function mutate(jobId, action, body = {}) {
   await api(`/api/jobs/${encodeURIComponent(jobId)}/${action}`, {
     method: "POST",
     headers: { "X-CSRF-Token": csrfToken() },
-    body: JSON.stringify({}),
+    body: JSON.stringify(body),
   });
   await refresh();
 }
 
 async function refresh() {
-  const payload = await api("/api/jobs");
-  renderJobs(document.getElementById("app"), payload.jobs || [], {
-    onApprove: (id) => mutate(id, "approve").catch(showError),
+  const match = /^\/jobs\/([a-zA-Z0-9-]+)$/.exec(location.pathname);
+  const jobs = match ? [await api(`/api/jobs/${match[1]}`)]
+    : (await api("/api/jobs")).jobs || [];
+  renderJobs(document.getElementById("app"), jobs, {
+    onApprove: (id, hash) => mutate(id, "approve", { plan_hash: hash }).catch(showError),
     onCancel: (id) => mutate(id, "cancel").catch(showError),
   });
 }

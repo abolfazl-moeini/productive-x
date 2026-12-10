@@ -8,15 +8,17 @@ from datetime import timedelta
 from typing import Callable
 
 from .contracts import (
+    Candidate,
     DecisionRequest,
     JobSubmit,
     JobView,
     Proposal,
     SourceItem,
+    TurnResult,
 )
 from .errors import ErrorCode, Result
 from .input_schema import validate_input
-from .planning import build_plan, new_approval
+from .planning import build_plan, new_approval, verify_plan_hash
 
 PROPOSAL_TTL_S = 3600
 
@@ -54,6 +56,13 @@ class ApplicationService:
     # -- ingest / decide -------------------------------------------------
     def ingest_and_decide(self, items, candidates, principal_id) -> Result[list[Proposal]]:
         enabled = {pid: pb for pid, pb in self.playbooks.items() if pb.enabled}
+        if not candidates:
+            candidates = [
+                Candidate(playbook_id=pb.id, action_id=action_id,
+                          playbook_revision=pb.revision)
+                for pb in sorted(enabled.values(), key=lambda pb: (-pb.priority, pb.id))
+                for action_id in sorted(pb.actions)
+            ][:100]
         offered = [c for c in candidates if c.playbook_id in enabled
                    and enabled[c.playbook_id].revision == c.playbook_revision
                    and c.action_id in enabled[c.playbook_id].actions]
@@ -64,7 +73,11 @@ class ApplicationService:
             return decided
         proposals = []
         for item, outcome in zip(items, decided.value.results):
-            if outcome.outcome_kind != "matched":
+            if outcome.outcome_kind != "matched" or outcome.candidate not in offered:
+                continue
+            if (outcome.source_id, outcome.item_id, outcome.revision) != (
+                item.source_id, item.item_id, item.revision
+            ):
                 continue
             now = self.clock.now()
             proposal = Proposal(
@@ -83,6 +96,9 @@ class ApplicationService:
 
     # -- submit ------------------------------------------------------------
     def submit_job(self, principal_id: str, submit: JobSubmit) -> Result[JobView]:
+        existing = self.read_store.get_submission(principal_id, submit)
+        if not existing.is_ok or existing.value is not None:
+            return existing
         proposal = self.store.get_proposal(submit.proposal_id)
         if proposal is None or proposal.principal_id != principal_id:
             return Result.err(ErrorCode.NOT_FOUND, "proposal not found")
@@ -104,7 +120,14 @@ class ApplicationService:
         profile = self.runner_resolver(action.runner)
         if not profile or not profile.get("enabled", False):
             return Result.err(ErrorCode.CONFIG_ERROR, "runner profile not enabled")
+        if not self._supports_action(action, profile):
+            return Result.err(ErrorCode.CONFIG_ERROR, "runner cannot enforce action capabilities")
         return self._persist_job(principal_id, submit, proposal, action, profile, now)
+
+    @staticmethod
+    def _supports_action(action, profile):
+        supported = profile.get("supported_capabilities")
+        return supported is None or action.capabilities.model_dump() == supported
 
     def _persist_job(self, principal_id, submit, proposal, action, profile, now):
         effective_input = {**proposal.input, **submit.input}
@@ -114,10 +137,12 @@ class ApplicationService:
             runner_id=action.runner, runner_revision=int(profile.get("revision", 1)),
             executable=str(profile["executable"]), argv=list(profile.get("argv", [])),
             workspace=str(profile["workspace"]),
-            timeout_s=int(action.limits.timeout_s),
+            timeout_s=min(action.limits.timeout_s, profile.get("timeout_s", action.limits.timeout_s)),
             max_output_bytes=int(action.limits.max_output_bytes),
             capabilities={"workspace": action.capabilities.workspace,
-                          "network": action.capabilities.network},
+                          "network": action.capabilities.network,
+                          **({"artifact_digest": profile["artifact_digest"]}
+                             if "artifact_digest" in profile else {})},
             secret_refs=list(profile.get("secret_refs", [])),
             policy_version=self.policy_version, created_at=now,
             stdin_mode=str(profile.get("stdin", "json")))
@@ -132,10 +157,15 @@ class ApplicationService:
         return Result.ok(pb)
 
     # -- approve / cancel ---------------------------------------------------
-    def approve_job(self, principal_id: str, job_id: str) -> Result[JobView]:
+    def approve_job(self, principal_id: str, job_id: str,
+                    expected_plan_hash: str | None = None) -> Result[JobView]:
         plan = self.read_store.get_plan(job_id, principal_id)
         if plan is None:
             return Result.err(ErrorCode.NOT_FOUND, "job not found")
+        if not verify_plan_hash(plan) or (
+            expected_plan_hash is not None and expected_plan_hash != plan.plan_hash
+        ):
+            return Result.err(ErrorCode.CONFLICT, "execution plan changed")
         approval = new_approval(job_id, plan.plan_hash, principal_id, self.clock.now())
         return self.store.approve(approval, _now_ms(self.clock.now()))
 
@@ -145,24 +175,51 @@ class ApplicationService:
 
     # -- run ------------------------------------------------------------------
     def run_once(self, principal_id: str = "local-user") -> Result[JobView | None]:
+        if self.runner_factory is None:
+            return Result.err(ErrorCode.UNAVAILABLE, "no runner factory configured")
         now = self.clock.now()
         claimed = self.store.claim_next(
             principal_id, _now_ms(now), uuid.uuid4().hex,
-            _now_ms(now + timedelta(seconds=300)))
+            _now_ms(now + timedelta(seconds=15)))
         if claimed is None:
             return Result.ok(None)
-        if self.runner_factory is None:
-            return Result.err(ErrorCode.UNAVAILABLE, "no runner factory configured")
         profile = self.runner_resolver(claimed.plan.runner_id) or {}
-        runner = self.runner_factory(claimed.plan, profile)
-        result = self._execute(runner, claimed)
+        if self._is_current_plan(claimed.plan, profile):
+            runner = self.runner_factory(claimed.plan, profile)
+            result = self._execute(runner, claimed)
+        else:
+            result = Result.ok(TurnResult(status="failed", error_code="stale_plan"))
         return self.store.finish_run(claimed.attempt_id, claimed.lease_token,
                                      result.value, _now_ms(self.clock.now()))
+
+    def _is_current_plan(self, plan, profile):
+        if not verify_plan_hash(plan) or plan.policy_version != self.policy_version:
+            return False
+        playbook = self._current_playbook(plan)
+        if not playbook.is_ok:
+            return False
+        action = playbook.value.actions[plan.action_id]
+        capabilities = action.capabilities.model_dump()
+        if "artifact_digest" in profile:
+            capabilities["artifact_digest"] = profile["artifact_digest"]
+        return bool(profile.get("enabled") and action.runner == plan.runner_id
+                    and self._supports_action(action, profile)
+                    and plan.capabilities == capabilities
+                    and plan.runner_revision == profile.get("revision", 1)
+                    and plan.executable == profile.get("executable")
+                    and plan.argv == profile.get("argv", [])
+                    and plan.workspace == profile.get("workspace")
+                    and plan.stdin_mode == profile.get("stdin", "json")
+                    and plan.secret_refs == profile.get("secret_refs", [])
+                    and plan.limits["timeout_s"] == min(
+                        action.limits.timeout_s,
+                        profile.get("timeout_s", action.limits.timeout_s))
+                    and plan.limits["max_output_bytes"] == action.limits.max_output_bytes
+                    and validate_input(action.input_schema, plan.input).is_ok)
 
     def _execute(self, runner, claimed):
         started = runner.start(claimed.plan, claimed.attempt_id)
         if not started.is_ok:
-            from .contracts import TurnResult
             return Result.ok(TurnResult(
                 status="failed", error_code="runner_start_failed",
                 stderr_redacted=started.error.safe_message[:4096]))
@@ -171,7 +228,6 @@ class ApplicationService:
         while elapsed <= deadline_s:
             polled = runner.poll(started.value, timeout_s=0)
             if not polled.is_ok:
-                from .contracts import TurnResult
                 return Result.ok(TurnResult(status="unknown",
                                             error_code="runner_unavailable"))
             if polled.value.status != "unknown" or elapsed >= deadline_s:
@@ -181,7 +237,6 @@ class ApplicationService:
                 return polled
             self.sleeper(0.05)
             elapsed += 0.05
-        from .contracts import TurnResult
         return Result.ok(TurnResult(status="unknown", error_code="poll_timeout"))
 
     def dispatch_once(self) -> Result[int]:

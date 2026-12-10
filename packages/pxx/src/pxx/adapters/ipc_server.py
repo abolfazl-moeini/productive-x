@@ -1,6 +1,7 @@
 """Daemon Unix-socket IPC server (authenticated local peer, framed JSON)."""
 from __future__ import annotations
 
+import os
 import socketserver
 import sys
 
@@ -30,6 +31,12 @@ def _ok(request_id, result: dict):
 
 
 class _Handler(socketserver.StreamRequestHandler):
+    def finish(self) -> None:
+        try:
+            super().finish()
+        finally:
+            self.server.close_connection()
+
     def handle(self):
         if not peer_is_owner(self.request):
             print("pxx-ipc: rejected unverified peer", file=sys.stderr)
@@ -52,12 +59,14 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, path, service, launches, principal_id, version):
+    def __init__(self, path, service, launches, principal_id, version, close_connection):
         self.service = service
         self.launches = launches
         self.principal_id = principal_id
         self.version = version
+        self.close_connection = close_connection
         super().__init__(path, _Handler)
+        os.chmod(path, 0o600)  # owner-only endpoint inside the 0700 dir
 
     def dispatch(self, payload) -> dict:
         if not isinstance(payload, dict):
@@ -137,5 +146,5 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def build_ipc_server(socket_path: str, service, launches, principal_id: str,
-                     version: str) -> _Server:
-    return _Server(socket_path, service, launches, principal_id, version)
+                     version: str, close_connection=lambda: None) -> _Server:
+    return _Server(socket_path, service, launches, principal_id, version, close_connection)

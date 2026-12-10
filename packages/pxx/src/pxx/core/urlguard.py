@@ -61,7 +61,7 @@ def canonical_https_url(raw: str) -> Result[CanonicalUrl]:
     host_r = canonical_host(parts.hostname or "")
     if not host_r.is_ok:
         return host_r
-    netloc = host_r.value
+    netloc = f"[{host_r.value}]" if ":" in host_r.value else host_r.value
     url = urlunsplit(("https", netloc, parts.path or "/", parts.query, ""))
     return Result.ok(CanonicalUrl(url=url, host=host_r.value))
 
