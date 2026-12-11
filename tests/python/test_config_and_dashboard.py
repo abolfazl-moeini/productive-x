@@ -37,6 +37,48 @@ def test_f3_contract_ipc_socket_is_owner_only():
 
 
 @pytest.mark.contract
+def test_f5_contract_dashboard_port_conflict_is_named(tmp_path, monkeypatch, capsys):
+    """A dashboard bind failure must say so, not 'local socket' (found live:
+    port 8787 was already owned by another local process)."""
+    import socket
+    from types import SimpleNamespace
+
+    import yaml
+
+    import pxx.cli_runtime as rt
+    from pxx.adapters.config import init_config
+    from pxx.core.errors import Result
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cfg = tmp_path / "cfg"
+    assert init_config(cfg).is_ok
+    blocker = socket.socket()
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    occupied = blocker.getsockname()[1]
+    config = yaml.safe_load((cfg / "config.yaml").read_text())
+    config["dashboard"].update(enabled=True, port=occupied)
+    (cfg / "config.yaml").write_text(yaml.safe_dump(config))
+
+    class FakePlatform:
+        def open_local_transport(self):
+            return Result.ok(str(tmp_path / "daemon.sock"))
+
+        def directories(self):
+            return SimpleNamespace(runtime_dir=str(tmp_path / "runtime"))
+
+    monkeypatch.setattr(rt, "LocalOSPlatform", FakePlatform)
+    try:
+        rc = rt.cmd_serve(SimpleNamespace(config_dir=str(cfg)))
+    finally:
+        blocker.close()
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "dashboard port" in out
+    assert "local socket" not in out
+
+
+@pytest.mark.contract
 def test_f5_contract_dashboard_host_csrf_and_handoff(tmp_path):
     from pxx.adapters.dashboard_server import build_dashboard_server
     from pxx.adapters.store_sqlite import SqliteStore

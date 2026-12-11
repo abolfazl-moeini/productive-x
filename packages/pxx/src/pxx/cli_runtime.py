@@ -104,9 +104,17 @@ def _run_daemon(sock_path, config_dir) -> int:
     if not built.is_ok:
         return _fail(built)
     system = built.value
-    ipc = dashboard = None
     try:
         dashboard = _start_dashboard(system)
+    except OSError:
+        from .core.errors import ErrorCode, Result
+
+        system.store.close()
+        return _fail(Result.err(
+            ErrorCode.CONFLICT,
+            "dashboard port is already in use; change dashboard.port in config.yaml"))
+    ipc = None
+    try:
         ipc = build_ipc_server(str(sock_path), system.service, system.launches,
                                system.config.base.principal_id, __version__,
                                close_connection=system.store.close_thread)
