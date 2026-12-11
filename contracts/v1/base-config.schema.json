@@ -69,7 +69,8 @@
           "default": "rules-only",
           "enum": [
             "rules-only",
-            "jev-mlx"
+            "jev-mlx",
+            "jev-remote"
           ],
           "title": "Engine",
           "type": "string"

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapters.asf_runner import AsfRunner
-from .adapters.jev_engine import JevEngine
+from .adapters.jev_engine import JevEngine, RemoteJevEngine
 from .adapters.config import AppConfig, load_config
 from .adapters.desktop_notify import DesktopNotifySubscriber
 from .adapters.markdown_export import MarkdownExportSubscriber
@@ -165,6 +165,8 @@ def _make_runner(plan, profile):
 
 
 def _make_decision_engine(config, playbooks):
+    if config.base.decision.engine == "jev-remote":
+        return RemoteJevEngine(playbooks=playbooks)
     if config.base.decision.engine == "jev-mlx":
         return JevEngine(playbooks=playbooks)
     return RulesOnlyEngine(playbooks)

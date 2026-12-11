@@ -191,7 +191,7 @@ class BrowserConfig(Strict):
 
 
 class DecisionConfig(Strict):
-    engine: Literal["rules-only", "jev-mlx"] = "rules-only"
+    engine: Literal["rules-only", "jev-mlx", "jev-remote"] = "rules-only"
     idle_unload_ttl: int = Field(default=120, ge=0, le=86400)
 
 

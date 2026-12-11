@@ -31,6 +31,7 @@ pxx-native-host = "pxx.adapters.native_host:main"
 [project.entry-points."pxx.decision_engines"]
 "rules-only" = "pxx.adapters.rules_engine:RulesOnlyEngine"
 "jev-mlx" = "pxx.adapters.jev_engine:JevEngine"
+"jev-remote" = "pxx.adapters.jev_engine:RemoteJevEngine"
 
 [project.entry-points."pxx.runners"]
 "process" = "pxx.adapters.process_runner:ProcessRunner"

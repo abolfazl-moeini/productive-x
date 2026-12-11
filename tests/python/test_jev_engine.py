@@ -4,6 +4,8 @@ The engine may only ever return an offered candidate, abstain, or a typed
 per-item error -- unknown model keys are ignored, low confidence abstains,
 and loading is lazy (capabilities/health never download weights).
 """
+import json
+
 import pytest
 
 from conftest import NOW, make_item
@@ -146,10 +148,11 @@ def test_f7_contract_jev_engine_config_and_selection():
 
     assert DecisionConfig().engine == "rules-only"
     assert DecisionConfig(engine="jev-mlx").engine == "jev-mlx"
+    assert DecisionConfig(engine="jev-remote").engine == "jev-remote"
 
     from types import SimpleNamespace
 
-    from pxx.adapters.jev_engine import JevEngine
+    from pxx.adapters.jev_engine import JevEngine, RemoteJevEngine
     from pxx.adapters.rules_engine import RulesOnlyEngine
     from pxx.composition import _make_decision_engine
 
@@ -158,4 +161,70 @@ def test_f7_contract_jev_engine_config_and_selection():
             decision=SimpleNamespace(engine=engine_name)))
 
     assert isinstance(_make_decision_engine(cfg("jev-mlx"), {}), JevEngine)
+    assert isinstance(_make_decision_engine(cfg("jev-remote"), {}), RemoteJevEngine)
     assert isinstance(_make_decision_engine(cfg("rules-only"), {}), RulesOnlyEngine)
+
+
+class _FakeTransport:
+    def __init__(self, answers=None, status=200):
+        self.calls = []
+        self.answers = answers or {}
+        self.status = status
+
+    def __call__(self, url, headers, body, timeout_s):
+        self.calls.append({"url": url, "headers": headers, "body": body})
+        text = body.decode() if "OCR" in body.decode() else ""
+        answers = dict(self.answers)
+        if "ocr.evaluation.evaluate@1" in answers and "OCR" not in text:
+            pass
+        return self.status, json.dumps({"answers": answers}).encode()
+
+
+@pytest.mark.fast
+def test_f7_fast_jev_remote_matches_and_sends_contract_shape(monkeypatch):
+    from pxx.adapters.jev_engine import RemoteJevEngine
+
+    monkeypatch.setenv("JEV_STYLE_API_KEY", "test-key-123")
+    transport = _FakeTransport(answers={
+        "ocr.evaluation.evaluate@1": {"type": "noul", "noul": 0.91},
+        "model.release.save@1": {"type": "noul", "noul": 0.2},
+        "none": {"type": "noul", "noul": 0.1}})
+    engine = RemoteJevEngine({}, transport=transport)
+    result = engine.decide_batch(_request("New OCR model released"))
+    assert result.is_ok, result.error
+    assert result.value.results[0].outcome_kind == "matched"
+    call = transport.calls[0]
+    assert call["url"] == "https://api.jevstyle.com/v1/systemone"
+    assert call["headers"]["Authorization"] == "Bearer test-key-123"
+    sent = json.loads(call["body"])
+    assert sent["state"].startswith("New OCR model")
+    assert set(sent["questions"]) == {
+        "ocr.evaluation.evaluate@1", "model.release.save@1", "none"}
+    assert sent["questions"]["none"]["type"] == "noul"
+
+
+@pytest.mark.security
+def test_f7_security_jev_remote_refusals(monkeypatch):
+    from pxx.adapters.jev_engine import RemoteJevEngine
+
+    transport = _FakeTransport()
+    monkeypatch.delenv("JEV_STYLE_API_KEY", raising=False)
+    engine = RemoteJevEngine({}, transport=transport)
+    assert not engine.capabilities().value.healthy
+    result = engine.decide_batch(_request("OCR news"))
+    assert not result.is_ok and result.error.code == "unavailable"
+    assert transport.calls == []
+
+    monkeypatch.setenv("JEV_STYLE_API_KEY", "test-key-123")
+    http_engine = RemoteJevEngine({"endpoint": "http://api.jevstyle.com"},
+                                  transport=transport)
+    assert not http_engine.decide_batch(_request("OCR news")).is_ok
+    assert transport.calls == []
+
+    failing = RemoteJevEngine({}, transport=_FakeTransport(status=500))
+    out = failing.decide_batch(_request("OCR news"))
+    assert out.is_ok
+    assert out.value.results[0].outcome_kind == "error"
+    assert out.value.results[0].reason_code == "model_error"
+    # The API key value must never appear in a capability report.
+    assert "test-key-123" not in str(engine.capabilities().value.model_dump())

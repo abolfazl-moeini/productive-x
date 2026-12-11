@@ -12,6 +12,10 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import json
+import os
+import urllib.error
+import urllib.request
 
 from ..core.contracts import (
     CapabilityReport,
@@ -30,6 +34,19 @@ def _default_loader(repo_id, precision):
     from jev_style import JevStyle, noul
 
     return JevStyle.from_pretrained(repo_id, precision=precision), noul
+
+
+def _noul(description):
+    return {"type": "noul", "instructions": description}
+
+
+def _urllib_transport(url, headers, body, timeout_s):
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as resp:
+            return resp.status, resp.read(262145)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(65536)
 
 
 class JevEngine:
@@ -100,6 +117,13 @@ class JevEngine:
         return DecisionResultItem(outcome_kind="matched", candidate=candidates[best_key],
                                   reason_code="matched", **base)
 
+    def _score(self, state, options):
+        result = self._model.decide(state, options)
+        answers = result.get("answers") if isinstance(result, dict) else None
+        if not isinstance(answers, dict):
+            raise ValueError("malformed jev result")
+        return answers
+
     def _describe(self, cand) -> str:
         playbook = self._playbooks.get(cand.playbook_id)
         if playbook is not None and playbook.description:
@@ -116,10 +140,7 @@ class JevEngine:
             options[key] = self._noul(self._describe(cand))
         options["none"] = self._noul(_NONE_DESC)
         state = (item.text + " " + " ".join(item.links))[:4000]
-        result = self._model.decide(state, options)
-        answers = result.get("answers") if isinstance(result, dict) else None
-        if not isinstance(answers, dict):
-            raise ValueError("malformed jev result")
+        answers = self._score(state, options)
         best_key, best_prob = "none", -1.0
         for key, value in answers.items():
             if key not in candidates and key != "none":
@@ -137,3 +158,59 @@ def _prob(value):
     except (TypeError, ValueError):
         return None
     return prob if 0.0 <= prob <= 1.0 else None
+
+
+class RemoteJevEngine(JevEngine):
+    """Hosted Jev API (`POST /v1/systemone`, Bearer key) instead of local MLX.
+
+    Explicit opt-in only (`decision.engine: jev-remote`): post text leaves
+    the machine, so the endpoint must pass the canonical HTTPS URL guard
+    (https only, public host, no userinfo/private IPs) and the API key is
+    read from a named environment variable at call time -- never stored,
+    logged, or included in capability reports. Responses reuse the local
+    engine's candidate-only/threshold logic verbatim.
+    """
+
+    def __init__(self, config: dict | None = None, transport=None, playbooks=None):
+        super().__init__(config, playbooks=playbooks)
+        self._transport = transport or _urllib_transport
+        self._noul = _noul
+
+    def capabilities(self) -> Result[CapabilityReport]:
+        origin = self._endpoint_origin()
+        return Result.ok(CapabilityReport(
+            component_id="jev-remote", adapter="jev-remote", revision="1",
+            healthy=origin is not None and bool(self._api_key()),
+            capabilities={"engine": "jev-remote", "models": True, "remote": True,
+                          "endpoint": origin or "invalid"}))
+
+    def _ensure_model(self):
+        if self._endpoint_origin() is None or not self._api_key():
+            raise RuntimeError("jev remote endpoint or API key not configured")
+        self._model = True  # marker: validated, nothing local to load
+
+    def _score(self, state, options):
+        body = json.dumps({"state": state, "questions": options}).encode()
+        headers = {"Content-Type": "application/json",
+                   "Authorization": f"Bearer {self._api_key()}"}
+        timeout_s = float(self._config.get("timeout_s", 30))
+        status, raw = self._transport(
+            f"{self._endpoint_origin()}/v1/systemone", headers, body, timeout_s)
+        if status != 200 or len(raw) > 262144:
+            raise RuntimeError(f"jev remote http {status}")
+        data = json.loads(raw.decode("utf-8", "replace"))
+        answers = data.get("answers") if isinstance(data, dict) else None
+        if not isinstance(answers, dict):
+            raise ValueError("malformed jev remote result")
+        return answers
+
+    def _endpoint_origin(self):
+        from ..core.urlguard import canonical_origin
+
+        raw = self._config.get("endpoint", "https://api.jevstyle.com")
+        result = canonical_origin(str(raw))
+        return result.value if result.is_ok else None
+
+    def _api_key(self):
+        env_name = self._config.get("api_key_env", "JEV_STYLE_API_KEY")
+        return os.environ.get(str(env_name), "")
