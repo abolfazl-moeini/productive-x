@@ -66,6 +66,35 @@ descriptions above and the tweet text.
   classified correctly at session speed (~0.5 s/tweet after load),
   including tweets whose wording contains none of the rules keywords.
 
+## Real-Chrome extension test (same day, user's own profile)
+
+With the unpacked extension installed in the user's real Chrome profile
+and the native host registered for exactly that extension id, driven
+via Apple Events JavaScript (popup tab + X tab, no synthetic browser):
+
+- Popup reported **"daemon connected"** (extension → Native Messaging
+  host → Unix IPC → daemon hello) with the daemon running
+  `decision.engine: jev-mlx` and the four scenario playbooks above
+  enabled in the real user config.
+- Site access for `x.com` was granted from the popup (`site access
+  granted`); **Capture this page** from the X tab produced
+  **3 Jev proposals** (1× `model.release`, 2× `oss.tool`) and injected
+  9 in-page chips into the timeline articles.
+- A chip click on a timeline article re-decided that single item through
+  the sender-authorized handler and replaced the session proposals.
+  Submitting from the popup DOM then raced with the user actively
+  browsing in the same window (stale popup DOM / moved tabs), so the
+  submit→approve→run tail was completed via CLI against the same
+  daemon: proposal for the Qwen4-35B tweet → job `needs_input` →
+  approve → `queued` → daemon auto-ran → **`completed`**, with the
+  Markdown export delivered to `<data-dir>/exports/<job_id>.md`.
+- Setup notes found live: dashboard port 8787 was already owned by
+  another local process (moved to 8791; the misleading "local socket"
+  error for dashboard bind failures was fixed as `2d821bd`), and 9
+  stale `pxx serve` processes from earlier browser-smoke runs were
+  found still alive — smoke teardown SIGINT does not reliably stop
+  them; worth a follow-up fix in the smoke harness.
+
 ## Verdict
 
 The Jev-8bit decision path **really works** end-to-end on a live
