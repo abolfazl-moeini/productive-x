@@ -17,6 +17,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+jev = [
+    "jev-style[mlx]==0.6.3",
+]
 
 [project.scripts]
 pxx = "pxx.cli:main"
@@ -27,6 +30,7 @@ pxx-native-host = "pxx.adapters.native_host:main"
 
 [project.entry-points."pxx.decision_engines"]
 "rules-only" = "pxx.adapters.rules_engine:RulesOnlyEngine"
+"jev-mlx" = "pxx.adapters.jev_engine:JevEngine"
 
 [project.entry-points."pxx.runners"]
 "process" = "pxx.adapters.process_runner:ProcessRunner"

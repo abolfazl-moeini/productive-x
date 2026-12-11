@@ -135,6 +135,7 @@ export interface playbook {
   revision: number;
   priority: number;
   enabled?: boolean;
+  description?: string;
   match: unknown;
   actions: string;
 }

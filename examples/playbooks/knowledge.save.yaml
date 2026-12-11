@@ -3,6 +3,7 @@ id: knowledge.save
 revision: 1
 priority: 10
 enabled: false
+description: "Saves a linked article or note worth keeping for later reading."
 match:
   all:
     - field: links.host

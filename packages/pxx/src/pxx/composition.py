@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapters.asf_runner import AsfRunner
+from .adapters.jev_engine import JevEngine
 from .adapters.config import AppConfig, load_config
 from .adapters.desktop_notify import DesktopNotifySubscriber
 from .adapters.markdown_export import MarkdownExportSubscriber
@@ -163,6 +164,12 @@ def _make_runner(plan, profile):
     return ProcessRunner()
 
 
+def _make_decision_engine(config, playbooks):
+    if config.base.decision.engine == "jev-mlx":
+        return JevEngine(playbooks=playbooks)
+    return RulesOnlyEngine(playbooks)
+
+
 def _make_service(config, os_platform, store, registry, clock):
     playbooks = dict(registry.snapshot.playbooks)
 
@@ -176,7 +183,7 @@ def _make_service(config, os_platform, store, registry, clock):
 
     return ApplicationService(
         store=store, read_store=store, outbox_store=store,
-        decision_engine=RulesOnlyEngine(playbooks), playbooks=playbooks,
+        decision_engine=_make_decision_engine(config, playbooks), playbooks=playbooks,
         runner_resolver=lambda rid: _resolve_runner(config, os_platform, rid),
         runner_factory=_make_runner,
         subscriber_resolver=_subscriber_resolver(config, os_platform),

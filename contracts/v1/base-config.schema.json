@@ -66,8 +66,11 @@
       "additionalProperties": false,
       "properties": {
         "engine": {
-          "const": "rules-only",
           "default": "rules-only",
+          "enum": [
+            "rules-only",
+            "jev-mlx"
+          ],
           "title": "Engine",
           "type": "string"
         },

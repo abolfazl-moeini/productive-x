@@ -3,6 +3,7 @@ id: repo.triage
 revision: 1
 priority: 20
 enabled: false
+description: "Shares an open-source repository, tool or framework release worth inspecting."
 match:
   all:
     - field: links.host

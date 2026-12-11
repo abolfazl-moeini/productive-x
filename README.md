@@ -116,8 +116,12 @@ hash-bound operation (`POST /api/jobs/<id>/approve` with the reviewed
 All files live in the user config dir and are strict-schema validated
 (unknown keys, duplicate YAML keys, unsupported tags/aliases rejected):
 
-- `config.yaml` — browser family/extension ID, sources, `rules-only`
-  engine, `gpu: 1`, foreground service, dashboard toggle/port, principal.
+- `config.yaml` — browser family/extension ID, sources, decision engine
+  (`rules-only` default, or opt-in `jev-mlx`: install with
+  `uv sync --extra jev`, set `decision.engine: jev-mlx`; the Jev-Style
+  0.8B v3 8-bit MLX model loads lazily on first use — see
+  `docs/JEV_REAL_TEST.md` for live-test results), `gpu: 1`, foreground
+  service, dashboard toggle/port, principal.
 - `runners.yaml` — declarative runner profiles (disabled by default):
   the `process` adapter plus the phase-6 `asf` profile (`local.asf`,
   adapter `asf`, argv `build --detach`). The ASF profile enqueues into a

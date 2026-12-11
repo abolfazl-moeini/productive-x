@@ -175,6 +175,12 @@
       "title": "Actions",
       "type": "object"
     },
+    "description": {
+      "default": "",
+      "maxLength": 512,
+      "title": "Description",
+      "type": "string"
+    },
     "enabled": {
       "default": false,
       "title": "Enabled",

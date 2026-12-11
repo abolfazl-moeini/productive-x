@@ -3,6 +3,7 @@ id: ocr.evaluation
 revision: 1
 priority: 5
 enabled: false
+description: "Announces or releases a new OCR model or OCR tool that should be downloaded and benchmarked for business use."
 match:
   all:
     - field: attributes.kind

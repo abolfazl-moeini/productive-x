@@ -3,6 +3,7 @@ id: paper.digest
 revision: 1
 priority: 15
 enabled: false
+description: "Shares a research paper or technical article worth summarizing."
 match:
   all:
     - field: attributes.kind

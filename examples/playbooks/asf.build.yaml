@@ -3,6 +3,7 @@ id: asf.build
 revision: 1
 priority: 5
 enabled: false
+description: "Delegates a software build task to an autonomous coding agent in an isolated workspace."
 match:
   all:
     - field: attributes.kind

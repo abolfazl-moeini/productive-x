@@ -68,6 +68,9 @@ class PlaybookProfile(Strict):
     revision: int = Field(ge=1)
     priority: int = Field(ge=-1000, le=1000)
     enabled: bool = False
+    # Semantic description for model decision engines (phase 7); rules-only
+    # ignores it. Empty falls back to an id-based generic description.
+    description: str = Field(default="", max_length=512)
     match: PlaybookMatch
     actions: dict[str, ActionProfile] = Field(min_length=1, max_length=20)
 
@@ -188,7 +191,7 @@ class BrowserConfig(Strict):
 
 
 class DecisionConfig(Strict):
-    engine: Literal["rules-only"] = "rules-only"
+    engine: Literal["rules-only", "jev-mlx"] = "rules-only"
     idle_unload_ttl: int = Field(default=120, ge=0, le=86400)
 
 
